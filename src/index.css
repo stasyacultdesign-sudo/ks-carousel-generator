@@ -1,0 +1,72 @@
+@import "tailwindcss";
+
+:root {
+  --font-proba: "Proba Pro", system-ui, -apple-system, sans-serif;
+  --font-kyiv: "KyivType Sans", "Proba Pro", system-ui, sans-serif;
+  --font-reggae: "Reggae One Local", "Reggae One", cursive, sans-serif;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  font-family: var(--font-proba);
+}
+
+/* Custom slim scrollbars for dark sidebar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(13, 82, 191, 0.28);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(13, 82, 191, 0.5);
+}
+
+/* Editable canvas regions */
+.ks-editable {
+  outline: none;
+  white-space: pre-wrap;
+  word-break: break-word;
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+  transition: box-shadow 0.15s ease, background-color 0.15s ease;
+  border-radius: 6px;
+}
+
+.ks-editable:hover {
+  box-shadow: 0 0 0 2px rgba(13, 82, 191, 0.5);
+}
+
+.ks-editable:focus {
+  box-shadow: 0 0 0 3px rgba(13, 82, 191, 0.9);
+  background-color: rgba(13, 82, 191, 0.08);
+}
+
+.ks-editable[data-placeholder]:empty::before {
+  content: attr(data-placeholder);
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+.bg-checkerboard {
+  background-image:
+    linear-gradient(45deg, rgba(255, 255, 255, 0.08) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(255, 255, 255, 0.08) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(255, 255, 255, 0.08) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(255, 255, 255, 0.08) 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0px;
+}
