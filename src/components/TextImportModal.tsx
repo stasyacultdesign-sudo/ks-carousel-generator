@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -17,11 +17,13 @@ import {
   serializeCarouselToText,
   type ParsedCarouselText,
 } from '../utils/carouselTextParser';
+import { formatSlidesCount } from '../utils/publicUrl';
 
 interface TextImportModalProps {
   isOpen: boolean;
   project: CarouselProject;
   uiTheme: UiTheme;
+  resetKey?: number;
   onClose: () => void;
   onApplyParsed: (parsed: ParsedCarouselText) => void;
 }
@@ -38,6 +40,7 @@ export const TextImportModal: React.FC<TextImportModalProps> = ({
   isOpen,
   project,
   uiTheme,
+  resetKey = 0,
   onClose,
   onApplyParsed,
 }) => {
@@ -50,6 +53,28 @@ export const TextImportModal: React.FC<TextImportModalProps> = ({
 
   const isLight = uiTheme === 'light';
   const isTrian = uiTheme === 'trian';
+
+  useEffect(() => {
+    if (resetKey === 0) return;
+    setDocUrl('');
+    setRawText('');
+    setErrorMsg(null);
+    setLoadedDocId(null);
+    setCopiedCurrent(false);
+  }, [resetKey]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [isOpen, onClose]);
 
   const parsed = useMemo(() => {
     if (!rawText.trim()) return null;
@@ -137,12 +162,15 @@ export const TextImportModal: React.FC<TextImportModalProps> = ({
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-sm ${
+      className={`fixed inset-0 z-[60] flex items-center justify-center p-4 backdrop-blur-sm ${
         isTrian ? 'bg-[#082B28]/75' : 'bg-[#03122E]/70'
       }`}
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="text-import-modal-title"
         className={`flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl shadow-2xl ${
           isLight
             ? 'bg-[#F2F5FF] text-[#03122E]'
@@ -154,22 +182,23 @@ export const TextImportModal: React.FC<TextImportModalProps> = ({
       >
         {/* Header */}
         <div
-          className={`flex items-center justify-between px-6 py-4 ${
+          className={`flex items-center justify-between gap-3 px-4 py-3.5 sm:px-6 sm:py-4 ${
             isLight ? 'bg-[#FFFFFF]' : isTrian ? 'bg-[#135D57]' : 'bg-[#062159]/60'
           }`}
         >
-          <div className="flex items-center gap-3">
-            <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#0075B2] text-[#F7FAFF] shadow-sm">
-              <FileText className="h-5 w-5" />
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#0075B2] text-[#F7FAFF] shadow-sm">
+              <FileText className="h-5 w-5 shrink-0" />
             </span>
-            <div>
+            <div className="min-w-0">
               <h2
-                className="text-base font-black uppercase tracking-tight"
+                id="text-import-modal-title"
+                className="text-sm font-black uppercase tracking-tight sm:text-base"
                 style={{ fontFamily: 'var(--font-kyiv)' }}
               >
                 Текст та Google Docs
               </h2>
-              <p className={`text-xs ${mutedText}`}>
+              <p className={`text-[11px] sm:text-xs ${mutedText}`}>
                 Підтягуйте тексти прямо з Google Документа на слайди або експортуйте текст каруселі
               </p>
             </div>
@@ -178,7 +207,7 @@ export const TextImportModal: React.FC<TextImportModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Закрити"
-            className={`cursor-pointer rounded-full p-2 transition ${
+            className={`shrink-0 cursor-pointer rounded-full p-2 transition-colors ${
               isLight
                 ? 'bg-[#EAF0FF] text-[#062159] hover:bg-[#8D0517] hover:text-[#F7FAFF]'
                 : 'bg-[#03122E] text-[#DEE8FF] hover:bg-[#8D0517] hover:text-[#F7FAFF]'
@@ -189,15 +218,15 @@ export const TextImportModal: React.FC<TextImportModalProps> = ({
         </div>
 
         {/* Scrollable Content */}
-        <div className="flex-1 space-y-4 overflow-y-auto p-6">
+        <div className="flex-1 space-y-4 overflow-y-auto p-4 sm:p-6">
           {/* Google Docs Link Fetch Bar */}
           <form
             onSubmit={handleFetchGoogleDoc}
-            className={`space-y-2.5 rounded-2xl p-4 ${cardBg}`}
+            className={`space-y-2.5 rounded-2xl p-3.5 sm:p-4 ${cardBg}`}
           >
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="flex items-center gap-1.5 text-xs font-extrabold">
-                <Link2 className="h-4 w-4 text-[#0075B2]" />
+                <Link2 className="h-4 w-4 shrink-0 text-[#0075B2]" />
                 Завантажити з Google Документа (посилання)
               </span>
               {loadedDocId && (
@@ -213,23 +242,23 @@ export const TextImportModal: React.FC<TextImportModalProps> = ({
                 value={docUrl}
                 onChange={(e) => setDocUrl(e.target.value)}
                 placeholder="https://docs.google.com/document/d/.../edit"
-                className={`flex-1 rounded-xl px-3.5 py-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-[#0075B2] ${inputBg}`}
+                className={`min-w-0 flex-1 rounded-xl px-3.5 py-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-[#0075B2] ${inputBg}`}
               />
               <button
                 type="submit"
                 disabled={loadingDoc || !docUrl.trim()}
-                className={`inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-extrabold transition hover:bg-[#0075B2] hover:text-[#F7FAFF] hover:shadow-sm disabled:cursor-not-allowed disabled:opacity-55 ${neutralActionBtn}`}
+                className={`inline-flex min-h-[40px] w-full shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-xl px-4 py-2.5 text-xs font-extrabold transition-colors hover:bg-[#0075B2] hover:text-[#F7FAFF] hover:shadow-sm disabled:cursor-not-allowed disabled:opacity-55 sm:w-auto ${neutralActionBtn}`}
               >
                 {loadingDoc ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    Завантаження...
-                  </>
+                  <span key="loading" className="inline-flex items-center gap-2">
+                    <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                    <span>Завантаження...</span>
+                  </span>
                 ) : (
-                  <>
-                    <Sparkles className="h-4 w-4" />
-                    Підтягнути з Docs
-                  </>
+                  <span key="idle" className="inline-flex items-center gap-2">
+                    <Sparkles className="h-4 w-4 shrink-0" />
+                    <span>Підтягнути з Docs</span>
+                  </span>
                 )}
               </button>
             </div>
@@ -312,12 +341,7 @@ export const TextImportModal: React.FC<TextImportModalProps> = ({
                 </span>
                 {parsed && (
                   <span className="rounded-full bg-[#006E30] px-2.5 py-0.5 text-[10px] font-bold text-[#F7FAFF]">
-                    {totalDetectedSlides}{' '}
-                    {totalDetectedSlides === 1
-                      ? 'слайд'
-                      : totalDetectedSlides < 5
-                      ? 'слайди'
-                      : 'слайдів'}
+                    {formatSlidesCount(totalDetectedSlides)}
                   </span>
                 )}
               </div>

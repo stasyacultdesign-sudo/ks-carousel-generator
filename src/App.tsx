@@ -2,18 +2,26 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Maximize2, Minimize2, X } from 'lucide-react';
 import {
   COLORS,
+  GROUP72_ASSET_ID,
+  GROUP72_DEFAULT_COLORS,
   RUBRIC_PRESETS,
+  contrastRatio,
   createDefaultInnerSlide,
   createDefaultProject,
   createId,
   getFormatSpec,
+  isLightHex,
+  resolveInnerSlideVisuals,
   resolveTheme,
+  type ColorHarmonyPreset,
 } from './constants/brandbook';
 import { clearRenderCaches } from './engine/canvasRenderer';
 import {
   exportCurrentSlidePng,
   exportCurrentSlideSvg,
   exportPostBundle,
+  exportProjectDesignFile,
+  importProjectDesignFile,
 } from './engine/exporter';
 import type {
   CanvasFormatId,
@@ -46,9 +54,137 @@ import {
   applyParsedTextToProject,
   type ParsedCarouselText,
 } from './utils/carouselTextParser';
+import { formatSlidesCount } from './utils/publicUrl';
+
+const MAX_HISTORY_STEPS = 60;
+const HISTORY_COALESCE_MS = 450;
+
+interface ProjectHistoryState {
+  present: CarouselProject;
+  past: CarouselProject[];
+  future: CarouselProject[];
+  lastPushAt: number;
+}
 
 export default function App() {
-  const [project, setProject] = useState<CarouselProject>(() => loadDraft());
+  const [history, setHistory] = useState<ProjectHistoryState>(() => ({
+    present: loadDraft(),
+    past: [],
+    future: [],
+    lastPushAt: 0,
+  }));
+  const project = history.present;
+  const canUndo = history.past.length > 0;
+  const canRedo = history.future.length > 0;
+
+  /**
+   * Drop-in project state setter with automatic Undo/Redo history:
+   * - Ignores pure activeSlideIndex navigation changes
+   * - Coalesces rapid continuous edits (dragging, resizing, rotating, typing) within 450ms into 1 step
+   * - Always creates a distinct undo step for structural changes (rubric, format, slide add/delete)
+   */
+  const setProject = useCallback(
+    (
+      updater: CarouselProject | ((prev: CarouselProject) => CarouselProject)
+    ) => {
+      setHistory((prevState) => {
+        const prev = prevState.present;
+        const next =
+          typeof updater === 'function' ? updater(prev) : updater;
+        if (next === prev) return prevState;
+
+        const contentChanged =
+          next.config !== prev.config ||
+          next.slides !== prev.slides ||
+          next.edited !== prev.edited;
+
+        if (!contentChanged) {
+          return { ...prevState, present: next };
+        }
+
+        const now = Date.now();
+        const isStructuralChange =
+          next.slides.length !== prev.slides.length ||
+          next.config.rubric !== prev.config.rubric ||
+          next.config.format !== prev.config.format;
+
+        const shouldPush =
+          prevState.past.length === 0 ||
+          isStructuralChange ||
+          now - prevState.lastPushAt > HISTORY_COALESCE_MS;
+
+        const nextPast = shouldPush
+          ? [...prevState.past.slice(-(MAX_HISTORY_STEPS - 1)), prev]
+          : prevState.past;
+
+        return {
+          present: next,
+          past: nextPast,
+          future: [],
+          lastPushAt: now,
+        };
+      });
+    },
+    []
+  );
+
+  const handleUndo = useCallback(() => {
+    setHistory((prevState) => {
+      if (prevState.past.length === 0) return prevState;
+      const previous = prevState.past[prevState.past.length - 1];
+      return {
+        present: previous,
+        past: prevState.past.slice(0, -1),
+        future: [prevState.present, ...prevState.future].slice(
+          0,
+          MAX_HISTORY_STEPS
+        ),
+        lastPushAt: 0,
+      };
+    });
+  }, []);
+
+  const handleRedo = useCallback(() => {
+    setHistory((prevState) => {
+      if (prevState.future.length === 0) return prevState;
+      const next = prevState.future[0];
+      return {
+        present: next,
+        past: [...prevState.past, prevState.present].slice(-MAX_HISTORY_STEPS),
+        future: prevState.future.slice(1),
+        lastPushAt: 0,
+      };
+    });
+  }, []);
+
+  // Global Ctrl+Z / Cmd+Z (Undo) & Ctrl+Shift+Z / Ctrl+Y (Redo) — works on BOTH English & Ukrainian keyboard layouts via e.code!
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      // Preserve native browser undo inside plain form inputs / textareas (search, Google Docs URL, etc.)
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')
+      ) {
+        return;
+      }
+
+      const isUndo = e.code === 'KeyZ' && !e.shiftKey;
+      const isRedo =
+        (e.code === 'KeyZ' && e.shiftKey) || (e.code === 'KeyY' && !e.shiftKey);
+
+      if (isUndo) {
+        e.preventDefault();
+        handleUndo();
+      } else if (isRedo) {
+        e.preventDefault();
+        handleRedo();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [handleUndo, handleRedo]);
   const [uiTheme, setUiTheme] = useState<UiTheme>(() => loadUiTheme());
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => loadSidebarWidth());
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -64,12 +200,17 @@ export default function App() {
     replaceUid?: string;
   }>({ open: false, mode: 'add' });
   const [textImportOpen, setTextImportOpen] = useState(false);
+  const [textImportResetKey, setTextImportResetKey] = useState(0);
   const [isInnerOverflowing, setIsInnerOverflowing] = useState(false);
   const [exportingState, setExportingState] = useState<{
     type: 'png' | 'svg' | 'post';
     progress?: string;
   } | null>(null);
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
+  const [importNotice, setImportNotice] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
 
   const theme = useMemo(() => resolveTheme(project.config), [project.config]);
 
@@ -124,6 +265,9 @@ export default function App() {
     [sidebarWidth]
   );
 
+  const latestProjectRef = useRef(project);
+  latestProjectRef.current = project;
+
   useEffect(() => {
     const timer = window.setTimeout(() => {
       const res = saveDraft(project);
@@ -138,12 +282,57 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [project]);
 
+  // Flush draft immediately on reload/tab-close so rapid edits right before reload are never lost
+  useEffect(() => {
+    const flushDraft = () => {
+      saveDraft(latestProjectRef.current);
+    };
+    window.addEventListener('beforeunload', flushDraft);
+    window.addEventListener('pagehide', flushDraft);
+    return () => {
+      window.removeEventListener('beforeunload', flushDraft);
+      window.removeEventListener('pagehide', flushDraft);
+    };
+  }, []);
+
+  // Close mobile settings sheet on Escape
+  useEffect(() => {
+    if (!mobileSheetOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setMobileSheetOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileSheetOpen]);
+
   const activeSlide = project.slides[project.activeSlideIndex] ?? project.slides[0];
 
+  const themeTransitionTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (themeTransitionTimerRef.current !== null) {
+        window.clearTimeout(themeTransitionTimerRef.current);
+      }
+      document.documentElement.classList.remove('ks-theme-transitioning');
+    };
+  }, []);
+
   const handleCycleUiTheme = useCallback(() => {
+    document.documentElement.classList.add('ks-theme-transitioning');
+    if (themeTransitionTimerRef.current !== null) {
+      window.clearTimeout(themeTransitionTimerRef.current);
+    }
     setUiTheme((prev) =>
       prev === 'light' ? 'dark' : prev === 'dark' ? 'trian' : 'light'
     );
+    themeTransitionTimerRef.current = window.setTimeout(() => {
+      document.documentElement.classList.remove('ks-theme-transitioning');
+      themeTransitionTimerRef.current = null;
+    }, 600);
   }, []);
 
   /** Switch canvas format (1080x1080, 1080x1350, 1080x1920) & rescale photo anchors proportionally */
@@ -428,6 +617,7 @@ export default function App() {
       const newUid = createId('photo');
       const focusUid = isReplace ? assetPickerState.replaceUid! : newUid;
 
+      const isGroup72Pick = picked.id === GROUP72_ASSET_ID;
       const applyToPhotos = (prevPhotos: CoverPhoto[]): CoverPhoto[] => {
         if (isReplace) {
           const targetUid = assetPickerState.replaceUid!;
@@ -442,6 +632,26 @@ export default function App() {
                     src: picked.src,
                     label: picked.label,
                     cutoutSeed: p.cutoutSeed + 1,
+                    ...(isGroup72Pick
+                      ? {
+                          x: Math.round(spec.width / 2),
+                          y: spec.height - 320,
+                          scale: 1.04,
+                          rotation: 0,
+                          withCutout: false,
+                          group72Colors: [...GROUP72_DEFAULT_COLORS] as [
+                            string,
+                            string,
+                            string,
+                            string,
+                            string,
+                          ],
+                        }
+                      : {
+                          group72Colors: undefined,
+                          withCutout:
+                            activeSlide.type === 'cover' ? undefined : p.withCutout,
+                        }),
                   }
                 : p
             );
@@ -450,11 +660,38 @@ export default function App() {
         // Add new photo with smart default placement for Cover vs Inner slides
         const count = prevPhotos.length;
         const isInner = activeSlide.type === 'inner';
-        const baseX = isInner ? spec.width - 250 : spec.defaultPhotoX;
-        const baseY = isInner ? spec.height - 320 : spec.defaultPhotoY;
-        const baseScale = isInner ? 0.64 : spec.defaultPhotoScale;
-        const offsetX = count === 0 ? 0 : count % 2 === 1 ? (isInner ? -240 : 260) : -140;
-        const offsetY = count === 0 ? 0 : count % 2 === 1 ? -110 : 70;
+        const baseX = isGroup72Pick
+          ? Math.round(spec.width / 2)
+          : isInner
+          ? spec.width - 250
+          : spec.defaultPhotoX;
+        const baseY = isGroup72Pick
+          ? spec.height - 320
+          : isInner
+          ? spec.height - 320
+          : spec.defaultPhotoY;
+        const baseScale = isGroup72Pick
+          ? isInner
+            ? 0.88
+            : 1.04
+          : isInner
+          ? 0.64
+          : spec.defaultPhotoScale;
+        const offsetX =
+          isGroup72Pick || count === 0
+            ? 0
+            : count % 2 === 1
+            ? isInner
+              ? -240
+              : 260
+            : -140;
+        const offsetY =
+          isGroup72Pick || count === 0 ? 0 : count % 2 === 1 ? -110 : 70;
+        const innerDefaultCutout = isGroup72Pick
+          ? false
+          : activeSlide.type === 'inner'
+          ? resolveInnerSlideVisuals(activeSlide, theme).isDarkBg
+          : undefined;
         const newPhoto: CoverPhoto = {
           uid: newUid,
           id: picked.id,
@@ -463,10 +700,25 @@ export default function App() {
           label: picked.label,
           x: Math.min(spec.width - 140, Math.max(140, baseX + offsetX)),
           y: Math.min(spec.height - 160, Math.max(220, baseY + offsetY)),
-          scale: count === 0 ? baseScale : Number((baseScale * 0.78).toFixed(2)),
-          rotation: count === 0 ? -8 : count % 2 === 1 ? 9 : -14,
+          scale:
+            isGroup72Pick || count === 0
+              ? baseScale
+              : Number((baseScale * 0.78).toFixed(2)),
+          rotation: isGroup72Pick ? 0 : count === 0 ? -8 : count % 2 === 1 ? 9 : -14,
           cutoutSeed: count + 1,
           whiteReplaceColor: COLORS.cutoutWhite,
+          withCutout: innerDefaultCutout,
+          ...(isGroup72Pick
+            ? {
+                group72Colors: [...GROUP72_DEFAULT_COLORS] as [
+                  string,
+                  string,
+                  string,
+                  string,
+                  string,
+                ],
+              }
+            : {}),
         };
         return [...prevPhotos, newPhoto];
       };
@@ -485,12 +737,13 @@ export default function App() {
       setSelectedPhotoUid(focusUid);
     },
     [
-      activeSlide.type,
+      activeSlide,
       assetPickerState.mode,
       assetPickerState.replaceUid,
       handleUpdateCover,
       handleUpdateInner,
       project.config.format,
+      theme,
     ]
   );
 
@@ -529,19 +782,144 @@ export default function App() {
     }
   }, [project]);
 
+  const handleExportDesign = useCallback(() => {
+    try {
+      exportProjectDesignFile(project);
+      setImportNotice({
+        type: 'success',
+        message: 'Файл проєкту (.ksdesign) збережено — можна передати іншій людині!',
+      });
+      window.setTimeout(() => setImportNotice(null), 4200);
+    } catch (err) {
+      setImportNotice({
+        type: 'error',
+        message:
+          err instanceof Error ? err.message : 'Не вдалося зберегти файл проєкту',
+      });
+    }
+  }, [project]);
+
+  const handleImportDesign = useCallback(async (file: File) => {
+    try {
+      const imported = await importProjectDesignFile(file);
+      clearRenderCaches();
+      setSelectedStickerId(null);
+      setSelectedPhotoUid(null);
+      setProject(imported);
+      setImportNotice({
+        type: 'success',
+        message: `Дизайн завантажено (${formatSlidesCount(imported.slides.length)}) — готовий до редагування!`,
+      });
+      window.setTimeout(() => setImportNotice(null), 4500);
+    } catch (err) {
+      setImportNotice({
+        type: 'error',
+        message:
+          err instanceof Error ? err.message : 'Помилка імпорту дизайну',
+      });
+      window.setTimeout(() => setImportNotice(null), 5500);
+    }
+  }, []);
+
   const handleClearAll = useCallback(() => {
     clearDraft();
     clearRenderCaches();
     setSelectedStickerId(null);
     setSelectedPhotoUid(null);
+    setTextImportResetKey((k) => k + 1);
     setProject(createDefaultProject());
-  }, []);
+  }, [setProject]);
 
   const handleApplyParsedText = useCallback((parsed: ParsedCarouselText) => {
     setSelectedStickerId(null);
     setSelectedPhotoUid(null);
     setProject((prev) => applyParsedTextToProject(prev, parsed));
   }, []);
+
+  /**
+   * Apply a curated 2-color or 3-color brandbook harmony (2-Color Duo, Golden Ratio, Triad, or KS Navy):
+   * - base -> Cover background
+   * - photoHighlight / photoMode -> Cover & inner photo adaptation (clean #F7FAFF blue-duotone or vivid 2nd color!)
+   * - accent -> Cover headline, arrow & stickers (contrast-verified against base)
+   * - innerAccent -> Readable inner-slide headings on #F2F5FF
+   * Preserves all user text, photos, positions, and Group 72 5-layer collage exception.
+   */
+  const handleApplyColorHarmony = useCallback((preset: ColorHarmonyPreset) => {
+    setProject((prev) => {
+      const baseIsLight = isLightHex(preset.base);
+      const accentReadableOnBase = contrastRatio(preset.base, preset.accent) >= 3.2;
+      const coverTitleColor = accentReadableOnBase
+        ? preset.accent
+        : baseIsLight
+        ? COLORS.darkText
+        : COLORS.cutoutWhite;
+
+      const usePhotoCutout =
+        preset.photoCutout !== undefined ? preset.photoCutout : !baseIsLight;
+
+      const innerHeadingColor =
+        contrastRatio(COLORS.lightBg, preset.innerAccent) >= 3.2
+          ? preset.innerAccent
+          : COLORS.ksDarkBlue;
+
+      const nextSlides = prev.slides.map((s) => {
+        if (s.type === 'cover') {
+          return {
+            ...s,
+            headlineOutline: false,
+            photos: s.photos.map((p, idx) => {
+              if (p.id === GROUP72_ASSET_ID || Array.isArray(p.group72Colors)) {
+                return p;
+              }
+              return {
+                ...p,
+                whiteReplaceColor:
+                  s.photos.length === 1 || idx % 2 === 0
+                    ? preset.photoHighlight
+                    : COLORS.cutoutWhite,
+              };
+            }),
+            stickers: s.stickers.map((st) => ({
+              ...st,
+              color: preset.accent,
+              withCutout: !baseIsLight,
+            })),
+          };
+        }
+        return {
+          ...s,
+          bgColor: null,
+          customAccentColor: innerHeadingColor,
+          photos: (s.photos ?? []).map((p) =>
+            p.id === GROUP72_ASSET_ID || Array.isArray(p.group72Colors)
+              ? p
+              : {
+                  ...p,
+                  whiteReplaceColor: preset.photoHighlight,
+                }
+          ),
+          stickers: (s.stickers ?? []).map((st) => ({
+            ...st,
+            color: innerHeadingColor,
+          })),
+        };
+      });
+
+      return {
+        ...prev,
+        config: {
+          ...prev.config,
+          rubric: 'freestyle',
+          freestyleBgColor: preset.base,
+          freestyleTitleColor: coverTitleColor,
+          freestylePhotoCutout: usePhotoCutout,
+          freestylePhotoMode:
+            preset.photoMode === 'tint' ? 'accent-tint' : 'blue-duotone',
+        },
+        slides: nextSlides,
+      };
+    });
+  }, [setProject]);
 
   const sidebarSharedProps = {
     project,
@@ -552,6 +930,7 @@ export default function App() {
     isInnerOverflowing,
     exportingState,
     storageWarning,
+    importNotice,
     onCycleUiTheme: handleCycleUiTheme,
     onSelectFormat: handleSelectFormat,
     onSelectRubric: handleSelectRubric,
@@ -569,6 +948,8 @@ export default function App() {
     onExportPng: handleExportPng,
     onExportSvg: handleExportSvg,
     onExportPost: handleExportPost,
+    onExportDesign: handleExportDesign,
+    onImportDesign: handleImportDesign,
     onClearAll: handleClearAll,
   };
 
@@ -642,7 +1023,13 @@ export default function App() {
         onSelectSlide={handleSelectSlide}
         onPrevSlide={handlePrevSlide}
         onNextOrAddSlide={handleNextOrAddSlide}
+        onDeleteSlide={handleDeleteSlide}
         onOverflowChange={setIsInnerOverflowing}
+        onApplyColorHarmony={handleApplyColorHarmony}
+        canUndo={canUndo}
+        canRedo={canRedo}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
       />
 
       {/* Mobile / Tablet Slide-Up Settings Sheet (< lg) */}
@@ -658,6 +1045,9 @@ export default function App() {
             }`}
           />
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Налаштування"
             onClick={(e) => e.stopPropagation()}
             className={`relative z-10 flex w-full flex-col overflow-hidden rounded-t-3xl shadow-2xl transition-all duration-200 ${
               mobileSheetHalf ? 'h-[48dvh]' : 'h-[84dvh]'
@@ -756,6 +1146,7 @@ export default function App() {
         isOpen={textImportOpen}
         project={project}
         uiTheme={uiTheme}
+        resetKey={textImportResetKey}
         onClose={() => setTextImportOpen(false)}
         onApplyParsed={handleApplyParsedText}
       />

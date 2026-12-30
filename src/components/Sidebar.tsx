@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -7,6 +7,10 @@ import {
   Copy,
   Download,
   FileCode2,
+  FlipHorizontal2,
+  FlipVertical2,
+  FolderDown,
+  FolderUp,
   ImagePlus,
   LayoutList,
   Loader2,
@@ -27,6 +31,10 @@ import {
   CANVAS_FORMATS,
   COLORS,
   FACULTY_COLOR_FAMILIES,
+  GROUP72_ASSET_ID,
+  GROUP72_DEFAULT_COLORS,
+  GROUP72_LAYER_LABELS,
+  GROUP72_QUICK_SWATCHES,
   RUBRIC_PRESETS,
   STICKER_COLORS,
   STICKER_SYMBOLS,
@@ -35,9 +43,13 @@ import {
   findFamilyByHex,
   getFacultyShadeHex,
   getFormatSpec,
+  isBrandbookHex,
+  isDarkPhotoColorHex,
   isLightHex,
   resolveInnerSlideVisuals,
 } from '../constants/brandbook';
+import { ExtendedColorModal } from './ExtendedColorModal';
+import { resolvePublicUrl } from '../utils/publicUrl';
 import type {
   CanvasFormatId,
   CarouselProject,
@@ -62,6 +74,7 @@ interface SidebarProps {
   isInnerOverflowing: boolean;
   exportingState: { type: 'png' | 'svg' | 'post'; progress?: string } | null;
   storageWarning: string | null;
+  importNotice?: { type: 'success' | 'error'; message: string } | null;
   isCompact?: boolean;
   isMobileSheet?: boolean;
   onCollapseDesktop?: () => void;
@@ -88,22 +101,48 @@ interface SidebarProps {
   onExportPng: () => void;
   onExportSvg: () => void;
   onExportPost: () => void;
+  onExportDesign: () => void;
+  onImportDesign: (file: File) => void;
   onClearAll: () => void;
 }
 
-/** Official KS NaUKMA Logo from Frame 47 (Light) & Frame 48 (Dark), scales smoothly in compact mode */
-const KsLogo: React.FC<{ isLight: boolean; compact?: boolean }> = ({
-  isLight,
+/** Official KS NaUKMA Logo from Frame 47 (Light), Frame 48 (Dark), and Frame 52 (Trian) */
+const KsLogo: React.FC<{ uiTheme: UiTheme; compact?: boolean }> = ({
+  uiTheme,
   compact = false,
 }) => (
-  <img
-    src={isLight ? './ks-logo-light.svg' : './ks-logo-dark.svg'}
-    alt="Логотип Конгрегації Студентів НаУКМА"
-    className={`shrink-0 object-contain select-none transition-all ${
+  <span
+    className={`relative inline-block shrink-0 select-none ${
       compact ? 'h-[48px] w-[58px]' : 'h-[66px] w-[79px]'
     }`}
-    draggable={false}
-  />
+  >
+    <img
+      src={resolvePublicUrl('ks-logo-light.svg')}
+      alt="Логотип Конгрегації Студентів НаУКМА"
+      className={`absolute inset-0 h-full w-full object-contain transition-opacity duration-500 ease-out ${
+        uiTheme === 'light' ? 'opacity-100' : 'opacity-0'
+      }`}
+      draggable={false}
+    />
+    <img
+      src={resolvePublicUrl('ks-logo-dark.svg')}
+      alt=""
+      aria-hidden="true"
+      className={`absolute inset-0 h-full w-full object-contain transition-opacity duration-500 ease-out ${
+        uiTheme === 'dark' ? 'opacity-100' : 'opacity-0'
+      }`}
+      draggable={false}
+    />
+    <img
+      src={resolvePublicUrl('ks-logo-trian.svg')}
+      alt=""
+      aria-hidden="true"
+      className={`absolute inset-0 h-full w-full object-contain transition-opacity duration-500 ease-out ${
+        uiTheme === 'trian' ? 'opacity-100' : 'opacity-0'
+      }`}
+      draggable={false}
+    />
+  </span>
 );
 
 /** Faithful Trian icon ("32:00 to 7:59 · Not too bright, not too dark, mostly... green") */
@@ -186,6 +225,9 @@ interface ShadeColorPickerProps {
   onSelectHex: (hex: string) => void;
 }
 
+const RAINBOW_WHEEL_BG =
+  'conic-gradient(from 0deg, #ED6B40, #F5B012, #006E30, #1E8E96, #0075B2, #4D2178, #99338A, #8D0517, #ED6B40)';
+
 const ShadeColorPicker: React.FC<ShadeColorPickerProps> = ({
   label,
   shade,
@@ -196,9 +238,17 @@ const ShadeColorPicker: React.FC<ShadeColorPickerProps> = ({
   onChangeShade,
   onSelectHex,
 }) => {
+  const [extendedOpen, setExtendedOpen] = useState(false);
   const isLight = uiTheme === 'light';
   const isTrian = uiTheme === 'trian';
   const activeFam = findFamilyByHex(selectedHex);
+  const isBaseSelected =
+    includeBaseSwatches &&
+    BASE_BRAND_SWATCHES.some(
+      (sw) => sw.hex.toLowerCase() === selectedHex.toLowerCase()
+    );
+  const isCustomSelected = !activeFam && !isBaseSelected;
+  const isExtendedBrandbook = isCustomSelected && isBrandbookHex(selectedHex);
   const shades: Array<{ id: ColorShade; label: string; activeCls: string }> = [
     { id: 'light', label: 'Світлий', activeCls: 'bg-[#1E8E96] text-[#F7FAFF]' },
     { id: 'base', label: 'Основний', activeCls: 'bg-[#0D52BF] text-[#F7FAFF]' },
@@ -231,7 +281,13 @@ const ShadeColorPicker: React.FC<ShadeColorPickerProps> = ({
       <div className="flex items-center justify-between gap-2">
         <span className={`text-xs font-bold ${labelColor}`}>{label}</span>
         <span className={`font-mono text-[10px] ${metaColor}`}>
-          {activeFam ? `${activeFam.short} · ` : ''}
+          {activeFam
+            ? `${activeFam.short} · `
+            : isExtendedBrandbook
+            ? 'Додатковий · '
+            : isCustomSelected
+            ? 'Свій · '
+            : ''}
           {selectedHex.toUpperCase()}
         </span>
       </div>
@@ -339,7 +395,56 @@ const ShadeColorPicker: React.FC<ShadeColorPickerProps> = ({
             </button>
           );
         })}
+
+        {/* Extended Brandbook Palette + Custom Off-Brand Picker Modal button */}
+        <button
+          type="button"
+          onClick={() => setExtendedOpen(true)}
+          title="Додаткові кольори брендбуку та свій довільний колір"
+          aria-label={`${label}: додаткові кольори`}
+          className={`group relative flex cursor-pointer items-center gap-1.5 rounded-full py-1 pl-1 pr-2.5 text-[10px] font-bold transition ${
+            isCustomSelected
+              ? isLight
+                ? 'bg-[#062159] text-[#F7FAFF] shadow-sm'
+                : isTrian
+                ? 'bg-[#8DE97B] text-[#15331C] shadow-sm'
+                : 'bg-[#0D52BF] text-[#F7FAFF] shadow-sm'
+              : isLight
+              ? 'bg-[#EAF0FF] text-[#062159] hover:bg-[#D9E5FF]'
+              : isTrian
+              ? 'bg-[#0A3532] text-[#DDF7F3] hover:bg-[#1E8E96] hover:text-[#F7FAFF]'
+              : 'bg-[#03122E] text-[#DEE8FF]/85 hover:bg-[#0D2863]'
+          }`}
+        >
+          <span
+            className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full shadow-sm"
+            style={{
+              background: isCustomSelected ? selectedHex : RAINBOW_WHEEL_BG,
+              boxShadow: isCustomSelected
+                ? '0 0 0 1.5px rgba(255,255,255,0.65)'
+                : undefined,
+            }}
+          >
+            {isCustomSelected && (
+              <Check
+                className={`h-3 w-3 stroke-[3] ${
+                  isLightHex(selectedHex) ? 'text-[#03122E]' : 'text-[#F7FAFF]'
+                }`}
+              />
+            )}
+          </span>
+          <span>Більше</span>
+        </button>
       </div>
+
+      <ExtendedColorModal
+        isOpen={extendedOpen}
+        title={label}
+        selectedHex={selectedHex}
+        uiTheme={uiTheme}
+        onSelectHex={onSelectHex}
+        onClose={() => setExtendedOpen(false)}
+      />
     </div>
   );
 };
@@ -353,6 +458,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isInnerOverflowing,
   exportingState,
   storageWarning,
+  importNotice = null,
   isCompact = false,
   isMobileSheet = false,
   onCollapseDesktop,
@@ -373,10 +479,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onExportPng,
   onExportSvg,
   onExportPost,
+  onExportDesign,
+  onImportDesign,
   onClearAll,
 }) => {
   const [confirmClear, setConfirmClear] = useState(false);
   const [customStickerText, setCustomStickerText] = useState('');
+  const [photoColorModalOpen, setPhotoColorModalOpen] = useState(false);
+  const [group72ModalLayerIdx, setGroup72ModalLayerIdx] = useState<number | null>(null);
+  const importInputRef = useRef<HTMLInputElement>(null);
 
   const isLight = uiTheme === 'light';
   const isTrian = uiTheme === 'trian';
@@ -604,6 +715,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           type="submit"
           className={`cursor-pointer rounded-xl px-4 py-2 text-xs font-extrabold transition hover:bg-[#ED6B40] hover:text-[#F7FAFF] hover:shadow-sm ${neutralActionCls}`}
           title="Додати власний символ"
+          aria-label="Додати власний символ"
         >
           +
         </button>
@@ -640,6 +752,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={deleteSelectedSticker}
               className="cursor-pointer rounded-full p-1 text-[#8D0517] transition hover:bg-[#8D0517] hover:text-[#F7FAFF]"
               title="Видалити символ"
+              aria-label="Видалити символ"
             >
               <Trash2 className="h-3.5 w-3.5" />
             </button>
@@ -700,6 +813,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     key={col.hex}
                     type="button"
                     title={col.name}
+                    aria-label={`Колір символу: ${col.name}`}
                     onClick={() => updateSelectedSticker({ color: col.hex })}
                     className={`h-5 w-5 cursor-pointer rounded-full shadow-sm transition ${
                       active
@@ -734,6 +848,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       key={col.hex}
                       type="button"
                       title={col.name}
+                      aria-label={`Колір обводки: ${col.name}`}
                       onClick={() => updateSelectedSticker({ strokeColor: col.hex })}
                       className={`h-5 w-5 cursor-pointer rounded-full shadow-sm transition ${
                         active
@@ -789,7 +904,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
     </div>
   );
 
-  const renderPhotoControls = (hasCutout: boolean) => (
+  const renderPhotoControls = (
+    defaultHasCutout: boolean,
+    allowCutoutToggle = false
+  ) => {
+    const isGroup72Photo = Boolean(
+      activePhoto &&
+        (activePhoto.id === GROUP72_ASSET_ID || Array.isArray(activePhoto.group72Colors))
+    );
+    const effectiveHasCutout = activePhoto
+      ? activePhoto.withCutout ?? (isGroup72Photo ? false : defaultHasCutout)
+      : defaultHasCutout;
+
+    return (
     <div className={`space-y-3 rounded-2xl p-3.5 ${cardBg}`}>
       <div className="flex items-center justify-between gap-2">
         <span className={`text-xs font-bold ${primaryText}`}>
@@ -810,6 +937,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={removeActivePhoto}
               className={`cursor-pointer rounded-full p-1.5 transition hover:bg-[#8D0517] hover:text-[#F7FAFF] ${neutralActionCls}`}
               title="Видалити обране фото"
+              aria-label="Видалити обране фото"
             >
               <Trash2 className="h-3.5 w-3.5" />
             </button>
@@ -855,41 +983,260 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
           </div>
 
-          {/* White-highlight replacement swatches (shadows always stay KS blue!) */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className={`font-semibold ${secondaryText}`}>
-                Заміна білого на фото
+          {/* Per-photo cutout outline toggle (enabled on ALL inner slides, Freestyle & Group 72!) */}
+          {(allowCutoutToggle || isGroup72Photo) && (
+            <div className="space-y-1.5">
+              <span className={`block text-[11px] font-semibold ${secondaryText}`}>
+                Біла висічка (обводка)
               </span>
-              <span className={`font-mono text-[10px] ${secondaryText}`}>
-                {(activePhoto.whiteReplaceColor || COLORS.cutoutWhite).toUpperCase()}
-              </span>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => updateActivePhoto({ withCutout: true })}
+                  className={`cursor-pointer rounded-xl px-2.5 py-1.5 text-[11px] font-bold transition ${
+                    effectiveHasCutout
+                      ? 'bg-[#062159] text-[#F7FAFF] shadow-sm'
+                      : inactiveBtnCls
+                  }`}
+                >
+                  З обводкою
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateActivePhoto({ withCutout: false })}
+                  className={`cursor-pointer rounded-xl px-2.5 py-1.5 text-[11px] font-bold transition ${
+                    !effectiveHasCutout
+                      ? 'bg-[#99338A] text-[#F7FAFF] shadow-sm'
+                      : inactiveBtnCls
+                  }`}
+                >
+                  Без обводки
+                </button>
+              </div>
             </div>
-            <div className="flex flex-wrap gap-1.5">
-              {WHITE_REPLACE_SWATCHES.map((sw) => {
-                const isSel =
-                  (activePhoto.whiteReplaceColor || COLORS.cutoutWhite).toLowerCase() ===
-                  sw.hex.toLowerCase();
-                return (
-                  <button
-                    key={sw.hex}
-                    type="button"
-                    title={`${sw.label} (${sw.hex})`}
-                    onClick={() => updateActivePhoto({ whiteReplaceColor: sw.hex })}
-                    className={`h-5 w-5 rounded-full shadow-sm transition ${
-                      isSel
-                        ? 'scale-115 ring-2 ring-[#F5B012] ring-offset-1'
-                        : 'opacity-85 hover:scale-110 hover:opacity-100'
-                    }`}
-                    style={{
-                      backgroundColor: sw.hex,
-                      boxShadow: isLight ? 'inset 0 0 0 1px rgba(6,33,89,0.18)' : undefined,
+          )}
+
+          {/* Special 5-layer color customizer for Group 72 voting collage OR standard photo highlight swatches */}
+          {isGroup72Photo ? (
+            (() => {
+              const g72Colors: [string, string, string, string, string] =
+                activePhoto.group72Colors && activePhoto.group72Colors.length === 5
+                  ? activePhoto.group72Colors
+                  : [...GROUP72_DEFAULT_COLORS];
+
+              const setLayerColor = (layerIdx: number, hex: string) => {
+                const next = [...g72Colors] as [string, string, string, string, string];
+                next[layerIdx] = hex;
+                updateActivePhoto({ group72Colors: next });
+              };
+
+              return (
+                <div className={`space-y-2.5 rounded-xl p-2.5 ${innerPillBg}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={`text-[11px] font-extrabold ${primaryText}`}>
+                      Кольори колажу (5 шарів)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateActivePhoto({
+                          group72Colors: [...GROUP72_DEFAULT_COLORS] as [
+                            string,
+                            string,
+                            string,
+                            string,
+                            string,
+                          ],
+                        })
+                      }
+                      title="Повернути оригінальні кольори Group 72"
+                      className={`inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold transition hover:bg-[#0075B2] hover:text-[#F7FAFF] ${neutralActionCls}`}
+                    >
+                      <RotateCcw className="h-2.5 w-2.5" />
+                      Скинути
+                    </button>
+                  </div>
+
+                  <div className="space-y-2">
+                    {GROUP72_LAYER_LABELS.map((layerLabel, layerIdx) => {
+                      const curHex = g72Colors[layerIdx] || GROUP72_DEFAULT_COLORS[layerIdx];
+                      const isQuick = GROUP72_QUICK_SWATCHES.some(
+                        (s) => s.toLowerCase() === curHex.toLowerCase()
+                      );
+                      return (
+                        <div key={layerLabel} className="space-y-1">
+                          <div className="flex items-center justify-between text-[10px]">
+                            <span className={`flex items-center gap-1.5 font-semibold ${secondaryText}`}>
+                              <span
+                                className="h-2.5 w-2.5 rounded-full ring-1 ring-white/40"
+                                style={{ backgroundColor: curHex }}
+                              />
+                              {layerLabel}
+                            </span>
+                            <span className={`font-mono text-[9px] ${secondaryText}`}>
+                              {curHex.toUpperCase()}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {GROUP72_QUICK_SWATCHES.map((hex) => {
+                              const isSel = curHex.toLowerCase() === hex.toLowerCase();
+                              return (
+                                <button
+                                  key={hex}
+                                  type="button"
+                                  title={`${layerLabel}: ${hex}`}
+                                  aria-label={`${layerLabel}: ${hex}`}
+                                  onClick={() => setLayerColor(layerIdx, hex)}
+                                  className={`h-4 w-4 cursor-pointer rounded-full shadow-sm transition ${
+                                    isSel
+                                      ? 'scale-120 ring-2 ring-[#F5B012] ring-offset-1'
+                                      : 'opacity-85 hover:scale-110 hover:opacity-100'
+                                  }`}
+                                  style={{ backgroundColor: hex }}
+                                />
+                              );
+                            })}
+                            <button
+                              type="button"
+                              onClick={() => setGroup72ModalLayerIdx(layerIdx)}
+                              title={`Усі кольори брендбуку або свій колір для «${layerLabel}»`}
+                              aria-label={`Обрати інший колір для ${layerLabel}`}
+                              className={`relative flex h-4 w-4 cursor-pointer items-center justify-center rounded-full shadow-sm transition ${
+                                !isQuick
+                                  ? 'scale-120 ring-2 ring-[#F5B012] ring-offset-1'
+                                  : 'opacity-90 hover:scale-110 hover:opacity-100'
+                              }`}
+                              style={{ background: RAINBOW_WHEEL_BG }}
+                            >
+                              {!isQuick && (
+                                <span
+                                  className="h-2 w-2 rounded-full ring-1 ring-white/90"
+                                  style={{ backgroundColor: curHex }}
+                                />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <ExtendedColorModal
+                    isOpen={group72ModalLayerIdx !== null}
+                    title={
+                      group72ModalLayerIdx !== null
+                        ? `Колір шару: ${GROUP72_LAYER_LABELS[group72ModalLayerIdx]}`
+                        : 'Колір шару'
+                    }
+                    selectedHex={
+                      group72ModalLayerIdx !== null
+                        ? g72Colors[group72ModalLayerIdx]
+                        : GROUP72_DEFAULT_COLORS[0]
+                    }
+                    uiTheme={uiTheme}
+                    onSelectHex={(hex) => {
+                      if (group72ModalLayerIdx !== null) {
+                        setLayerColor(group72ModalLayerIdx, hex);
+                      }
                     }}
+                    onClose={() => setGroup72ModalLayerIdx(null)}
                   />
-                );
-              })}
-            </div>
-          </div>
+                </div>
+              );
+            })()
+          ) : (
+            (() => {
+              const currentPhotoColor = activePhoto.whiteReplaceColor || COLORS.cutoutWhite;
+              const isPresetSwatch = WHITE_REPLACE_SWATCHES.some(
+                (sw) => sw.hex.toLowerCase() === currentPhotoColor.toLowerCase()
+              );
+              const isDarkInverted = isDarkPhotoColorHex(currentPhotoColor);
+              return (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className={`font-semibold ${secondaryText}`}>
+                      Колір тонування фото
+                    </span>
+                    <span className={`font-mono text-[10px] ${secondaryText}`}>
+                      {currentPhotoColor.toUpperCase()}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {WHITE_REPLACE_SWATCHES.map((sw) => {
+                      const isSel =
+                        currentPhotoColor.toLowerCase() === sw.hex.toLowerCase();
+                      return (
+                        <button
+                          key={sw.hex}
+                          type="button"
+                          title={`${sw.label} (${sw.hex})`}
+                          aria-label={`Колір тонування фото: ${sw.label}`}
+                          onClick={() => updateActivePhoto({ whiteReplaceColor: sw.hex })}
+                          className={`h-5 w-5 cursor-pointer rounded-full shadow-sm transition ${
+                            isSel
+                              ? 'scale-115 ring-2 ring-[#F5B012] ring-offset-1'
+                              : 'opacity-85 hover:scale-110 hover:opacity-100'
+                          }`}
+                          style={{
+                            backgroundColor: sw.hex,
+                            boxShadow: isLight
+                              ? 'inset 0 0 0 1px rgba(6,33,89,0.18)'
+                              : undefined,
+                          }}
+                        />
+                      );
+                    })}
+
+                    {/* Extended Brandbook Palette + Custom Color Modal button for photos */}
+                    <button
+                      type="button"
+                      onClick={() => setPhotoColorModalOpen(true)}
+                      title="Додаткові кольори брендбуку та свій колір (темні кольори замінять тіні, світла частина стане синьою)"
+                      aria-label="Додаткові кольори для фото"
+                      className={`relative flex h-5 w-5 cursor-pointer items-center justify-center rounded-full shadow-sm transition ${
+                        !isPresetSwatch
+                          ? 'scale-115 ring-2 ring-[#F5B012] ring-offset-1'
+                          : 'opacity-90 hover:scale-110 hover:opacity-100'
+                      }`}
+                      style={{
+                        background: RAINBOW_WHEEL_BG,
+                      }}
+                    >
+                      {!isPresetSwatch && (
+                        <span
+                          className="h-2.5 w-2.5 rounded-full ring-1 ring-white/90"
+                          style={{ backgroundColor: currentPhotoColor }}
+                        />
+                      )}
+                    </button>
+                  </div>
+                  {isDarkInverted && (
+                    <p
+                      className={`text-[10px] leading-snug ${
+                        isLight
+                          ? 'text-[#0075B2]'
+                          : isTrian
+                          ? 'text-[#8DE97B]'
+                          : 'text-[#8BB9FF]'
+                      }`}
+                    >
+                      Темний колір: тіні фото у ваш колір, світла частина — синя
+                    </p>
+                  )}
+
+                  <ExtendedColorModal
+                    isOpen={photoColorModalOpen}
+                    title="Колір тонування фото"
+                    selectedHex={currentPhotoColor}
+                    mode="photo"
+                    uiTheme={uiTheme}
+                    onSelectHex={(hex) => updateActivePhoto({ whiteReplaceColor: hex })}
+                    onClose={() => setPhotoColorModalOpen(false)}
+                  />
+                </div>
+              );
+            })()
+          )}
 
           {/* Zoom */}
           <div>
@@ -901,9 +1248,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
             <input
               type="range"
-              min={0.35}
-              max={1.85}
-              step={0.02}
+              min={0.25}
+              max={2.8}
+              step={0.01}
               value={activePhoto.scale}
               onChange={(e) => updateActivePhoto({ scale: Number(e.target.value) })}
               className="w-full accent-[#1E8E96]"
@@ -929,9 +1276,41 @@ export const Sidebar: React.FC<SidebarProps> = ({
             />
           </div>
 
+          {/* Mirror / Flip photo controls */}
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => updateActivePhoto({ flipX: !activePhoto.flipX })}
+              aria-pressed={Boolean(activePhoto.flipX)}
+              title="Віддзеркалити фото по горизонталі (ліво ↔ право)"
+              className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-[11px] font-bold transition ${
+                activePhoto.flipX
+                  ? 'bg-[#0075B2] text-[#F7FAFF] shadow-sm'
+                  : `${neutralActionCls} hover:bg-[#0075B2] hover:text-[#F7FAFF] hover:shadow-sm`
+              }`}
+            >
+              <FlipHorizontal2 className="h-3.5 w-3.5 shrink-0" />
+              Віддзеркалити
+            </button>
+            <button
+              type="button"
+              onClick={() => updateActivePhoto({ flipY: !activePhoto.flipY })}
+              aria-pressed={Boolean(activePhoto.flipY)}
+              title="Перевернути фото по вертикалі (верх ↕ низ)"
+              className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-[11px] font-bold transition ${
+                activePhoto.flipY
+                  ? 'bg-[#1E8E96] text-[#F7FAFF] shadow-sm'
+                  : `${neutralActionCls} hover:bg-[#1E8E96] hover:text-[#F7FAFF] hover:shadow-sm`
+              }`}
+            >
+              <FlipVertical2 className="h-3.5 w-3.5 shrink-0" />
+              По вертикалі
+            </button>
+          </div>
+
           {/* Actions: New Cutout Shape + Reset Position */}
           <div className="flex gap-2">
-            {hasCutout && (
+            {effectiveHasCutout && (
               <button
                 type="button"
                 onClick={() =>
@@ -951,9 +1330,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   y: spec.defaultPhotoY,
                   scale: spec.defaultPhotoScale,
                   rotation: -8,
+                  flipX: false,
+                  flipY: false,
                 })
               }
               title="Скинути позицію фото"
+              aria-label="Скинути позицію фото"
               className={`inline-flex cursor-pointer items-center justify-center rounded-xl px-3 py-2 text-[11px] font-bold transition hover:bg-[#4D2178] hover:text-[#F7FAFF] hover:shadow-sm ${neutralActionCls}`}
             >
               <RotateCcw className="h-3.5 w-3.5" />
@@ -966,7 +1348,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </p>
       )}
     </div>
-  );
+    );
+  };
 
   const innerAllowsColoredBg =
     project.config.rubric === 'explainer' || project.config.rubric === 'freestyle';
@@ -989,7 +1372,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           }`}
         >
           <div className="flex min-w-0 items-center gap-2.5">
-            <KsLogo isLight={isLight} compact={isCompact} />
+            <KsLogo uiTheme={uiTheme} compact={isCompact} />
             <div className="min-w-0">
               <h1
                 className={`truncate font-black uppercase tracking-tight ${
@@ -1000,7 +1383,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 КС НаУКМА
               </h1>
               <p className={`truncate text-[11px] font-medium ${secondaryText}`}>
-                {isTrian ? 'Triantime · 32:00–7:59' : 'Генератор постів'}
+                Генератор постів
               </p>
             </div>
           </div>
@@ -1032,13 +1415,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   : 'bg-[#03122E] text-[#DEE8FF] hover:bg-[#F5B012] hover:text-[#03122E]'
               }`}
             >
-              {uiTheme === 'light' ? (
-                <Sun className="h-4 w-4" />
-              ) : uiTheme === 'dark' ? (
-                <Moon className="h-4 w-4" />
-              ) : (
-                <TrianIcon className="h-[23px] w-[23px]" />
-              )}
+              <span
+                key={uiTheme}
+                className="ks-theme-icon-enter inline-flex items-center justify-center"
+              >
+                {uiTheme === 'light' ? (
+                  <Sun className="h-4 w-4" />
+                ) : uiTheme === 'dark' ? (
+                  <Moon className="h-4 w-4" />
+                ) : (
+                  <TrianIcon className="h-[23px] w-[23px]" />
+                )}
+              </span>
             </button>
 
             {onCollapseDesktop && (
@@ -1438,7 +1826,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
               )}
 
               {/* Cover Multi-Photo Controls */}
-              {renderPhotoControls(theme.photoHasCutout)}
+              {renderPhotoControls(
+                theme.photoHasCutout,
+                project.config.rubric === 'freestyle'
+              )}
 
               {/* Cover Typography — Only Headline 100–125 pt adjustable */}
               <div className={`space-y-3 rounded-2xl p-3.5 ${cardBg}`}>
@@ -1467,6 +1858,39 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     className="w-full accent-[#0075B2]"
                   />
                 </div>
+
+                {(project.config.rubric === 'explainer' ||
+                  project.config.rubric === 'freestyle') && (
+                  <label
+                    className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl px-3 py-2 text-[11px] font-bold transition ${
+                      activeSlide.headlineOutline
+                        ? 'bg-[#0A3D8F] text-[#F7FAFF] shadow-sm ring-2 ring-[#F7FAFF]/60'
+                        : inactiveBtnCls
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(activeSlide.headlineOutline)}
+                        onChange={(e) =>
+                          onUpdateCover((prev) => ({
+                            ...prev,
+                            headlineOutline: e.target.checked,
+                          }))
+                        }
+                        className="rounded accent-[#F5B012]"
+                      />
+                      Заголовок з білою обводкою
+                    </span>
+                    <span
+                      className={`text-[10px] font-mono ${
+                        activeSlide.headlineOutline ? 'text-[#DEE8FF]' : secondaryText
+                      }`}
+                    >
+                      #F7FAFF
+                    </span>
+                  </label>
+                )}
 
                 <div className={`flex flex-wrap gap-3 text-[11px] font-semibold ${primaryText}`}>
                   <label className="flex cursor-pointer items-center gap-1.5">
@@ -1623,7 +2047,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         onUpdateInner(
                           (prev) => ({
                             ...prev,
-                            listItemsHtml: [...prev.listItemsHtml, 'Новий пункт списку'],
+                            listItemsHtml: [...prev.listItemsHtml, 'тєкст тєкст тєкст'],
                           }),
                           true
                         )
@@ -1826,6 +2250,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         key={`${item.label}-${item.hex}`}
                         type="button"
                         title={`${item.label} (${item.hex})`}
+                        aria-label={`Колір заголовків: ${item.label}`}
                         onClick={() =>
                           onUpdateInner((prev) => ({
                             ...prev,
@@ -1849,11 +2274,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </div>
               </div>
 
-              {/* Inner Slide Multi-Photo Controls */}
+              {/* Inner Slide Multi-Photo Controls (with per-photo cutout outline toggle!) */}
               {renderPhotoControls(
                 innerAllowsColoredBg && activeSlide.bgColor
                   ? !isLightHex(activeSlide.bgColor) || theme.photoHasCutout
-                  : theme.photoHasCutout
+                  : theme.photoHasCutout,
+                true
               )}
 
               {/* Inner Slide Accent-Font Symbols (Reggae One) */}
@@ -1992,6 +2418,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         disabled={idx === 1}
                         onClick={() => onMoveSlide(idx, -1)}
                         title="Вгору"
+                        aria-label="Перемістити слайд вгору"
                         className="rounded-full p-1 opacity-70 transition hover:bg-white/15 hover:opacity-100 disabled:opacity-25"
                       >
                         <ArrowUp className="h-3.5 w-3.5" />
@@ -2001,6 +2428,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         disabled={idx === project.slides.length - 1}
                         onClick={() => onMoveSlide(idx, 1)}
                         title="Вниз"
+                        aria-label="Перемістити слайд вниз"
                         className="rounded-full p-1 opacity-70 transition hover:bg-white/15 hover:opacity-100 disabled:opacity-25"
                       >
                         <ArrowDown className="h-3.5 w-3.5" />
@@ -2009,6 +2437,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         type="button"
                         onClick={() => onDuplicateSlide(idx)}
                         title="Дублювати слайд"
+                        aria-label="Дублювати слайд"
                         className="rounded-full p-1 opacity-70 transition hover:bg-white/15 hover:opacity-100"
                       >
                         <Copy className="h-3.5 w-3.5" />
@@ -2017,6 +2446,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         type="button"
                         onClick={() => onDeleteSlide(idx)}
                         title="Видалити слайд"
+                        aria-label="Видалити слайд"
                         className="rounded-full p-1 text-[#ED6B40] opacity-85 transition hover:bg-[#8D0517] hover:text-[#F7FAFF]"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -2089,6 +2519,57 @@ export const Sidebar: React.FC<SidebarProps> = ({
             Слайд (SVG)
           </button>
         </div>
+
+        {/* Shareable Design Export & Import (.ksdesign / .json / .zip) */}
+        <input
+          ref={importInputRef}
+          type="file"
+          accept=".ksdesign,.json,.zip,application/json,application/zip"
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) {
+              onImportDesign(file);
+            }
+            e.target.value = '';
+          }}
+        />
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={onExportDesign}
+            title="Зберегти редагований файл проєкту (.ksdesign), щоб передати колезі"
+            className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-[11px] font-bold transition hover:bg-[#1E8E96] hover:text-[#F7FAFF] hover:shadow-sm ${footerBtnCls}`}
+          >
+            <FolderDown className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">
+              {isCompact ? 'Експорт файлу' : 'Зберегти проєкт'}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => importInputRef.current?.click()}
+            title="Відкрити чужий готовий дизайн (.ksdesign, .json або експортований .zip поста) для редагування"
+            className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-[11px] font-bold transition hover:bg-[#006E30] hover:text-[#F7FAFF] hover:shadow-sm ${footerBtnCls}`}
+          >
+            <FolderUp className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">
+              {isCompact ? 'Імпорт файлу' : 'Імпорт дизайну'}
+            </span>
+          </button>
+        </div>
+
+        {importNotice && (
+          <div
+            className={`rounded-xl px-3 py-2 text-[11px] font-bold leading-snug ${
+              importNotice.type === 'success'
+                ? 'bg-[#006E30] text-[#F7FAFF]'
+                : 'bg-[#8D0517] text-[#F7FAFF]'
+            }`}
+          >
+            {importNotice.message}
+          </div>
+        )}
 
         {!confirmClear ? (
           <button

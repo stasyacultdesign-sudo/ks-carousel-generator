@@ -230,7 +230,167 @@ export function findFamilyByHex(hex: string): FacultyColorFamily | undefined {
   );
 }
 
-/** Palette for replacing white highlights on photos (blacks always remain KS blue!) */
+/** Official extended 5-step faculty tonal matrix (exact brandbook Палітра grid, top block) */
+export const BRANDBOOK_EXTENDED_FACULTY_ROWS: Array<{
+  short: string;
+  name: string;
+  colors: Array<string | null>;
+}> = [
+  { short: 'ФІ', name: 'Факультет інформатики', colors: ['#DBD4E3', '#B8A6C9', '#704D94', '#4D2178', '#3A205D'] },
+  { short: 'ФОЗ', name: 'Охорона здоров’я та психологія', colors: ['#EBD6E8', '#D6ADD1', '#AD5CA1', '#99338A', '#732769'] },
+  { short: 'ФПвН', name: 'Правничі науки', colors: ['#E8CCD1', '#D19CA3', '#A33845', '#8D0517', '#6C141A'] },
+  { short: 'ФЕН', name: 'Економічні науки', colors: ['#FAE3D9', '#F7C4B2', '#F08A66', '#ED6B40', '#B05230'] },
+  { short: 'ФСНСТ', name: 'Соціальні науки та технології', colors: ['#FAF0D9', '#F7E0B2', '#F0C269', '#F5B012', '#B08733'] },
+  { short: 'ФПрН', name: 'Природничі науки', colors: ['#CCE3D6', '#99C4AD', '#338A59', '#006E30', '#035227'] },
+  { short: 'ФМВВ', name: 'Міжнародні відносини', colors: ['#D7EFF4', '#9CD9DE', '#1BB0B9', '#1E8E96', '#10504B'] },
+  { short: 'ФГН', name: 'Гуманітарні науки', colors: ['#CCE3F0', '#99C7E0', '#3391C2', '#0075B2', '#005985'] },
+  { short: 'LAS', name: 'Liberal Arts', colors: [null, null, null, null, '#002D82'] },
+];
+
+/** Official extended institutional KS 4×6 color matrix (exact brandbook Палітра grid, bottom block) */
+export const BRANDBOOK_EXTENDED_KS_ROWS: Array<{
+  label: string;
+  colors: string[];
+}> = [
+  { label: 'Темно-синя шкала', colors: ['#CCD4DE', '#9CA6BD', '#384D7A', '#052159', '#191F45', '#03122E'] },
+  { label: 'Світла та сіра шкала', colors: ['#F7FAFF', '#F2F5FF', '#EBF2FF', '#DEE8FF', '#A6ADBF', '#70738B'] },
+  { label: 'Кобальт КС', colors: ['#CFDBF2', '#9EBAE5', '#3D73B9', '#0D52BF', '#0A3D8F', '#1D2E63'] },
+  { label: 'Додаткові акценти', colors: ['#B09EBA', '#A6C4D4', '#217094', '#DE5E3D', '#BA6973', '#DE9945'] },
+];
+
+const ALL_BRANDBOOK_HEX_SET = new Set<string>([
+  ...Object.values(COLORS).map((c) => c.toLowerCase()),
+  ...BASE_BRAND_SWATCHES.map((s) => s.hex.toLowerCase()),
+  ...FACULTY_COLOR_FAMILIES.flatMap((f) => [
+    f.light.toLowerCase(),
+    f.base.toLowerCase(),
+    f.dark.toLowerCase(),
+  ]),
+  ...BRANDBOOK_EXTENDED_FACULTY_ROWS.flatMap((r) =>
+    r.colors.filter((c): c is string => Boolean(c)).map((c) => c.toLowerCase())
+  ),
+  ...BRANDBOOK_EXTENDED_KS_ROWS.flatMap((r) => r.colors.map((c) => c.toLowerCase())),
+]);
+
+/** Returns true if hex is part of the official KS NaUKMA brandbook palette (core or extended matrix) */
+export function isBrandbookHex(hex: string): boolean {
+  return ALL_BRANDBOOK_HEX_SET.has((hex || '').trim().toLowerCase());
+}
+
+export interface ColorHarmonyPreset {
+  id: string;
+  category: 'duo' | 'golden' | 'triad' | 'ks-navy';
+  name: string;
+  /** Short color-theory badge (e.g. '2 кольори', 'φ 136°', 'тріада', 'КС #052159') */
+  harmonyBadge: string;
+  /** Dominant cover background color */
+  base: string;
+  /** Secondary / photo color (for 2-color duos this is null/ignored on swatch bar; photoHighlight controls photo) */
+  secondary?: string;
+  /** Vivid contrast accent (headline / arrow / stickers) */
+  accent: string;
+  /** Highlight color applied to photos (#F7FAFF for clean blue duotone, or vivid 2nd color in triads/harmonies) */
+  photoHighlight: string;
+  /** Photo processing mode: 'blue-duotone' (default) or 'tint' (for light editorial duos) */
+  photoMode?: 'blue-duotone' | 'tint';
+  /** Readable inner-slide heading color on #F2F5FF */
+  innerAccent: string;
+  /** Whether cover photo uses white paper cutout */
+  photoCutout?: boolean;
+}
+
+/**
+ * Curated high-contrast KS NaUKMA color combinations:
+ *  - 16 Fail-Proof 2-Color Duos (default tab: 12 dark editorial + 4 crisp light paper)
+ *  - 10 Bold Golden Ratio Harmonies (φ = 1.618, vivid brandbook accents only — zero muddy pastels)
+ *  - 8 Vivid Triads (Base BG + Vivid Photo Color + High-Contrast Headline)
+ *  - 10 KS Deep Navy (#052159 / #03122E) Classic Combinations
+ */
+export const COLOR_HARMONY_PRESETS: ColorHarmonyPreset[] = [
+  // === 1. Надійні 2 кольори (16 безпрограшних дуетів: 80% база / 20% акцент) ===
+  { id: 'duo-night-gold', category: 'duo', name: 'КС Ніч · Золото ФСНСТ', harmonyBadge: '2 кольори', base: '#03122E', accent: '#F5B012', photoHighlight: '#F7FAFF', innerAccent: '#052159', photoCutout: true },
+  { id: 'duo-night-coral', category: 'duo', name: 'КС Ніч · Корал ФЕН', harmonyBadge: '2 кольори', base: '#03122E', accent: '#ED6B40', photoHighlight: '#F7FAFF', innerAccent: '#B05230', photoCutout: true },
+  { id: 'duo-night-teal', category: 'duo', name: 'КС Ніч · Бірюза ФМВВ', harmonyBadge: '2 кольори', base: '#03122E', accent: '#1BB0B9', photoHighlight: '#F7FAFF', innerAccent: '#10504B', photoCutout: true },
+  { id: 'duo-ks-white', category: 'duo', name: 'КС Синій · Чистий білий', harmonyBadge: 'класика КС', base: '#052159', accent: '#F7FAFF', photoHighlight: '#F7FAFF', innerAccent: '#052159', photoCutout: true },
+  { id: 'duo-fi-gold', category: 'duo', name: 'ФІ · Золото ФСНСТ', harmonyBadge: '2 кольори', base: '#3A205D', accent: '#F5B012', photoHighlight: '#F7FAFF', innerAccent: '#4D2178', photoCutout: true },
+  { id: 'duo-fpvn-gold', category: 'duo', name: 'ФПвН · Золото ФСНСТ', harmonyBadge: '2 кольори', base: '#6C141A', accent: '#F5B012', photoHighlight: '#F7FAFF', innerAccent: '#8D0517', photoCutout: true },
+  { id: 'duo-fprn-gold', category: 'duo', name: 'ФПрН · Золото ФСНСТ', harmonyBadge: '2 кольори', base: '#035227', accent: '#F5B012', photoHighlight: '#F7FAFF', innerAccent: '#006E30', photoCutout: true },
+  { id: 'duo-fmvv-gold', category: 'duo', name: 'ФМВВ · Золото ФСНСТ', harmonyBadge: '2 кольори', base: '#10504B', accent: '#F5B012', photoHighlight: '#F7FAFF', innerAccent: '#10504B', photoCutout: true },
+  { id: 'duo-fgn-gold', category: 'duo', name: 'ФГН · Золото ФСНСТ', harmonyBadge: '2 кольори', base: '#005985', accent: '#F5B012', photoHighlight: '#F7FAFF', innerAccent: '#005985', photoCutout: true },
+  { id: 'duo-foz-gold', category: 'duo', name: 'ФОЗ · Тепле золото', harmonyBadge: '2 кольори', base: '#732769', accent: '#F0C269', photoHighlight: '#F7FAFF', innerAccent: '#732769', photoCutout: true },
+  { id: 'duo-fmvv-coral', category: 'duo', name: 'ФМВВ · Корал ФЕН', harmonyBadge: '2 кольори', base: '#10504B', accent: '#ED6B40', photoHighlight: '#F7FAFF', innerAccent: '#10504B', photoCutout: true },
+  { id: 'duo-fpvn-white', category: 'duo', name: 'ФПвН · Чистий білий', harmonyBadge: '2 кольори', base: '#6C141A', accent: '#F7FAFF', photoHighlight: '#F7FAFF', innerAccent: '#8D0517', photoCutout: true },
+  // Light paper 2-color editorial classics
+  { id: 'duo-light-las', category: 'duo', name: 'Світлий · Синій LAS', harmonyBadge: 'світлий', base: '#F2F5FF', accent: '#002D82', photoHighlight: '#F7FAFF', photoMode: 'tint', innerAccent: '#002D82', photoCutout: false },
+  { id: 'duo-light-fpvn', category: 'duo', name: 'Світлий · Бордо ФПвН', harmonyBadge: 'світлий', base: '#F2F5FF', accent: '#8D0517', photoHighlight: '#F7FAFF', photoMode: 'tint', innerAccent: '#8D0517', photoCutout: false },
+  { id: 'duo-light-fi', category: 'duo', name: 'Світлий · Фіолетовий ФІ', harmonyBadge: 'світлий', base: '#F2F5FF', accent: '#4D2178', photoHighlight: '#F7FAFF', photoMode: 'tint', innerAccent: '#4D2178', photoCutout: false },
+  { id: 'duo-light-fprn', category: 'duo', name: 'Світлий · Смарагд ФПрН', harmonyBadge: 'світлий', base: '#F2F5FF', accent: '#006E30', photoHighlight: '#F7FAFF', photoMode: 'tint', innerAccent: '#006E30', photoCutout: false },
+
+  // === 2. Золотий перетин (φ = 1.618 · 61.8% / 23.6% / 14.6% · чисті насичені акценти) ===
+  { id: 'gr-fi-gold', category: 'golden', name: 'ФІ · Золото ФСНСТ', harmonyBadge: 'φ 136°', base: '#3A205D', secondary: '#4D2178', accent: '#F5B012', photoHighlight: '#F0C269', innerAccent: '#4D2178', photoCutout: true },
+  { id: 'gr-fmvv-gold', category: 'golden', name: 'ФМВВ · Золото ФСНСТ', harmonyBadge: 'φ 134°', base: '#10504B', secondary: '#1BB0B9', accent: '#F5B012', photoHighlight: '#1BB0B9', innerAccent: '#10504B', photoCutout: true },
+  { id: 'gr-ks-coral', category: 'golden', name: 'Глибокий КС · ФЕН', harmonyBadge: 'φ 143°', base: '#191F45', secondary: '#0D52BF', accent: '#ED6B40', photoHighlight: '#F08A66', innerAccent: '#052159', photoCutout: true },
+  { id: 'gr-fprn-coral', category: 'golden', name: 'ФПрН · Корал ФЕН', harmonyBadge: 'φ 132°', base: '#035227', secondary: '#338A59', accent: '#F08A66', photoHighlight: '#F08A66', innerAccent: '#035227', photoCutout: true },
+  { id: 'gr-foz-teal', category: 'golden', name: 'ФОЗ · Бірюза ФМВВ', harmonyBadge: 'φ 124°', base: '#732769', secondary: '#99338A', accent: '#1BB0B9', photoHighlight: '#1BB0B9', innerAccent: '#732769', photoCutout: true },
+  { id: 'gr-fgn-gold', category: 'golden', name: 'ФГН · Золото ФСНСТ', harmonyBadge: 'φ 158°', base: '#005985', secondary: '#0075B2', accent: '#F5B012', photoHighlight: '#F0C269', innerAccent: '#005985', photoCutout: true },
+  { id: 'gr-fpvn-gold', category: 'golden', name: 'ФПвН · Тепле золото', harmonyBadge: 'φ баланс', base: '#6C141A', secondary: '#8D0517', accent: '#F5B012', photoHighlight: '#F0C269', innerAccent: '#8D0517', photoCutout: true },
+  { id: 'gr-light-fsnst-fi', category: 'golden', name: 'Світлий ФСНСТ · ФІ', harmonyBadge: 'φ 132°', base: '#FAF0D9', secondary: '#F5B012', accent: '#4D2178', photoHighlight: '#F5B012', innerAccent: '#4D2178', photoCutout: false },
+  { id: 'gr-light-fen-fprn', category: 'golden', name: 'Світлий ФЕН · ФПрН', harmonyBadge: 'φ 129°', base: '#FAE3D9', secondary: '#ED6B40', accent: '#035227', photoHighlight: '#ED6B40', innerAccent: '#035227', photoCutout: false },
+  { id: 'gr-light-fmvv-foz', category: 'golden', name: 'Світлий ФМВВ · ФОЗ', harmonyBadge: 'φ 126°', base: '#D7EFF4', secondary: '#1BB0B9', accent: '#732769', photoHighlight: '#1BB0B9', innerAccent: '#732769', photoCutout: false },
+
+  // === 3. Тріади (усі 3 насичені кольори одразу на обкладинці: Фон + Фото + Заголовок) ===
+  { id: 'tr-foz-fmvv-fsnst', category: 'triad', name: 'ФОЗ · ФМВВ · ФСНСТ', harmonyBadge: '120° тріада', base: '#732769', secondary: '#1BB0B9', accent: '#F5B012', photoHighlight: '#1BB0B9', innerAccent: '#732769', photoCutout: true },
+  { id: 'tr-fi-fmvv-fsnst', category: 'triad', name: 'ФІ · ФМВВ · ФСНСТ', harmonyBadge: 'тріада', base: '#3A205D', secondary: '#1BB0B9', accent: '#F5B012', photoHighlight: '#1BB0B9', innerAccent: '#4D2178', photoCutout: true },
+  { id: 'tr-fpvn-fmvv-fsnst', category: 'triad', name: 'ФПвН · ФМВВ · ФСНСТ', harmonyBadge: 'тріада', base: '#6C141A', secondary: '#1BB0B9', accent: '#F5B012', photoHighlight: '#1BB0B9', innerAccent: '#8D0517', photoCutout: true },
+  { id: 'tr-fprn-fen-fsnst', category: 'triad', name: 'ФПрН · ФЕН · ФСНСТ', harmonyBadge: 'тріада', base: '#035227', secondary: '#ED6B40', accent: '#F5B012', photoHighlight: '#ED6B40', innerAccent: '#035227', photoCutout: true },
+  { id: 'tr-fgn-fen-fsnst', category: 'triad', name: 'ФГН · ФЕН · ФСНСТ', harmonyBadge: 'тріада', base: '#005985', secondary: '#ED6B40', accent: '#F5B012', photoHighlight: '#ED6B40', innerAccent: '#005985', photoCutout: true },
+  { id: 'tr-fi-fen-fmvv', category: 'triad', name: 'ФІ · ФЕН · ФМВВ', harmonyBadge: '120° тріада', base: '#3A205D', secondary: '#ED6B40', accent: '#1BB0B9', photoHighlight: '#ED6B40', innerAccent: '#4D2178', photoCutout: true },
+  { id: 'tr-fmvv-fen-fsnst', category: 'triad', name: 'ФМВВ · ФЕН · ФСНСТ', harmonyBadge: 'тріада', base: '#10504B', secondary: '#ED6B40', accent: '#F5B012', photoHighlight: '#ED6B40', innerAccent: '#10504B', photoCutout: true },
+  { id: 'tr-las-fen-fsnst', category: 'triad', name: 'LAS · ФЕН · ФСНСТ', harmonyBadge: 'тріада', base: '#002D82', secondary: '#ED6B40', accent: '#F5B012', photoHighlight: '#ED6B40', innerAccent: '#002D82', photoCutout: true },
+
+  // === 4. З фірмовим синім КС (#052159 / #03122E) ===
+  { id: 'ks-fmvv-gold', category: 'ks-navy', name: 'КС · Бірюза ФМВВ · Золото', harmonyBadge: 'КС #052159', base: '#052159', secondary: '#1BB0B9', accent: '#F5B012', photoHighlight: '#1BB0B9', innerAccent: '#10504B', photoCutout: true },
+  { id: 'ks-fen-gold', category: 'ks-navy', name: 'КС · Корал ФЕН · Золото', harmonyBadge: 'КС #052159', base: '#052159', secondary: '#ED6B40', accent: '#F5B012', photoHighlight: '#ED6B40', innerAccent: '#B05230', photoCutout: true },
+  { id: 'ks-gold-white', category: 'ks-navy', name: 'КС · Золото на фото · Білий', harmonyBadge: 'КС #052159', base: '#052159', secondary: '#F5B012', accent: '#F7FAFF', photoHighlight: '#F5B012', innerAccent: '#052159', photoCutout: true },
+  { id: 'ks-coral-white', category: 'ks-navy', name: 'КС · Корал на фото · Білий', harmonyBadge: 'КС #052159', base: '#052159', secondary: '#ED6B40', accent: '#F7FAFF', photoHighlight: '#ED6B40', innerAccent: '#052159', photoCutout: true },
+  { id: 'ks-teal-white', category: 'ks-navy', name: 'КС · Бірюза на фото · Білий', harmonyBadge: 'КС #052159', base: '#052159', secondary: '#1BB0B9', accent: '#F7FAFF', photoHighlight: '#1BB0B9', innerAccent: '#052159', photoCutout: true },
+  { id: 'ks-fmvv-coral', category: 'ks-navy', name: 'КС · Бірюза · Корал ФЕН', harmonyBadge: 'КС #052159', base: '#052159', secondary: '#1BB0B9', accent: '#ED6B40', photoHighlight: '#1BB0B9', innerAccent: '#10504B', photoCutout: true },
+  { id: 'ks-night-ochre-white', category: 'ks-navy', name: 'КС Ніч · Охра · Білий', harmonyBadge: 'КС #03122E', base: '#03122E', secondary: '#DE9945', accent: '#F7FAFF', photoHighlight: '#DE9945', innerAccent: '#052159', photoCutout: true },
+  { id: 'ks-night-terra-gold', category: 'ks-navy', name: 'КС Ніч · Теракота · Золото', harmonyBadge: 'КС #03122E', base: '#03122E', secondary: '#DE5E3D', accent: '#F5B012', photoHighlight: '#DE5E3D', innerAccent: '#052159', photoCutout: true },
+];
+
+/** Special multi-color voting collage exception (Group 72.svg) with 5 editable layer colors */
+export const GROUP72_ASSET_ID = '69_voting_group72';
+
+export const GROUP72_DEFAULT_COLORS: [string, string, string, string, string] = [
+  '#03122E',
+  '#A33845',
+  '#1BB0B9',
+  '#AD5CA1',
+  '#F5B012',
+];
+
+export const GROUP72_LAYER_LABELS = [
+  'Скринька',
+  'Рука 1 (ліва нижня)',
+  'Рука 2 (ліва верхня)',
+  'Рука 3 (права верхня)',
+  'Рука 4 (права)',
+] as const;
+
+export const GROUP72_QUICK_SWATCHES = [
+  '#03122E',
+  '#A33845',
+  '#1BB0B9',
+  '#AD5CA1',
+  '#F5B012',
+  '#ED6B40',
+  '#006E30',
+  '#4D2178',
+  '#0075B2',
+] as const;
+
+/** Bright / clearly visible highlight replacement swatches for photos (dark colors live in the full-spectrum picker) */
 export const WHITE_REPLACE_SWATCHES = [
   { hex: '#F7FAFF', label: 'Білий КС (стандарт)' },
   { hex: '#DEE8FF', label: 'Блакить КС' },
@@ -246,10 +406,26 @@ export const WHITE_REPLACE_SWATCHES = [
   { hex: '#ED6B40', label: 'Помаранч ФЕН' },
   { hex: '#1E8E96', label: 'Бірюза ФМВВ' },
   { hex: '#0075B2', label: 'Синій ФГН' },
-  { hex: '#006E30', label: 'Зелений ФПрН' },
-  { hex: '#99338A', label: 'Пурпур ФОЗ' },
-  { hex: '#8D0517', label: 'Бордо ФПвН' },
 ];
+
+/** Returns true when a custom photo color is too dark to serve as a bright highlight -> invert duotone (shadows = chosen dark color, highlights = KS blue) */
+export function isDarkPhotoColorHex(hex: string): boolean {
+  const clean = hex.replace('#', '').trim();
+  const full =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean;
+  if (full.length !== 6) return false;
+  const r = parseInt(full.slice(0, 2), 16);
+  const g = parseInt(full.slice(2, 4), 16);
+  const b = parseInt(full.slice(4, 6), 16);
+  if ([r, g, b].some((v) => Number.isNaN(v))) return false;
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return lum < 0.36;
+}
 
 export interface RubricDefaultContent {
   headline: string;
@@ -281,33 +457,29 @@ export const RUBRIC_PRESETS: Record<
     rulesSummary:
       'Фон #03122E + паперова текстура, метадані #DEE8FF, заголовок і стрілка кольору факультету, синій дуотон або тонування + ламана біла висічка #F7FAFF.',
     defaults: {
-      headline: 'ПІДСУМКИ\nЗАСІДАННЯ',
+      headline: 'ЗАГОЛОВОК',
       numberText: '№ 2',
       showNumber: true,
       showMetadata: true,
       defaultInnerLayout: 'blocks',
-      listTitle: 'УХВАЛЕНІ РІШЕННЯ',
+      listTitle: 'ЗАГОЛОВОК',
       listItemsHtml: [
-        'Ухвалено <b>бюджет ОСС</b> на 2027 рік — <b>1,097 млн грн</b>;',
-        'Затверджено всеуніверситетське голосування за делегата до <b>КММР</b>;',
-        'Погоджено ліміти стипендіатів НаУКМА на рівні <b>40%</b>;',
-        'Укомплектовано Правничий комітет КС XIII скликання.',
+        'тєкст тєкст тєкст',
+        'тєкст тєкст тєкст',
+        'тєкст тєкст тєкст',
       ],
       blocks: [
         {
-          heading: 'БЮДЖЕТ 2027',
-          bodyHtml:
-            'Ухвалено <b>бюджет ОСС</b> на 2027 рік — <b>1,097 млн грн</b>.<br><br>Розподіл:<br>▸ проєкти СО — 734,5 тис. грн;<br>▸ діяльність ОСС — 294,68 тис. грн;<br>▸ СБО — 46,9 тис. грн.',
+          heading: 'ЗАГОЛОВОК',
+          bodyHtml: 'тєкст тєкст тєкст',
         },
         {
-          heading: 'КММР',
-          bodyHtml:
-            'Затверджено всеуніверситетське голосування за делегата до Київської міської молодіжної ради (до <b>18:00 25 грудня</b>).',
+          heading: 'ЗАГОЛОВОК',
+          bodyHtml: 'тєкст тєкст тєкст',
         },
         {
-          heading: 'СТИПЕНДІАТИ',
-          bodyHtml:
-            'Погоджено ліміти стипендіатів, визначені Стипендіальною комісією НаУКМА, на рівні <b>40%</b>.',
+          heading: 'ЗАГОЛОВОК',
+          bodyHtml: 'тєкст тєкст тєкст',
         },
       ],
     },
@@ -320,33 +492,29 @@ export const RUBRIC_PRESETS: Record<
     rulesSummary:
       'Фон #F2F5FF + текстура 10%, метадані #70738B, заголовок #002D82. Фото без висічки — лише текстури та тонування.',
     defaults: {
-      headline: 'АНОНС\nЗАСІДАННЯ',
+      headline: 'ЗАГОЛОВОК',
       numberText: '№ 3',
       showNumber: true,
       showMetadata: true,
       defaultInnerLayout: 'list',
-      listTitle: 'ПЛАН ЗАСІДАННЯ',
+      listTitle: 'ЗАГОЛОВОК',
       listItemsHtml: [
-        'Оголошення про початок виборів до <b>СВК</b> та визначення її кількісного складу;',
-        'Звернення до <b>Студентської Колегії</b> з вимогою провести піврічний звіт;',
-        'Затвердження брендбуку Конгрегації Студентів НаУКМА;',
-        'Делегування кандидатури до Київської міської молодіжної ради.',
+        'тєкст тєкст тєкст',
+        'тєкст тєкст тєкст',
+        'тєкст тєкст тєкст',
       ],
       blocks: [
         {
-          heading: 'ПОРЯДОК ДЕННИЙ',
-          bodyHtml:
-            'Засідання відкрите для кожного студента Могилянки. Запропонувати зміни до порядку денного можна на початку засідання.',
+          heading: 'ЗАГОЛОВОК',
+          bodyHtml: 'тєкст тєкст тєкст',
         },
         {
-          heading: 'КОЛИ ТА ДЕ',
-          bodyHtml:
-            'Зустрічаємося у <b>четвер о 18:00</b>, 1-й корпус, авд. <b>1-217</b>. Також буде доступна онлайн-трансляція.',
+          heading: 'ЗАГОЛОВОК',
+          bodyHtml: 'тєкст тєкст тєкст',
         },
         {
-          heading: 'ДОКУМЕНТИ',
-          bodyHtml:
-            'Проєкти рішень та кошториси відкриті для ознайомлення за посиланням у шапці профілю.',
+          heading: 'ЗАГОЛОВОК',
+          bodyHtml: 'тєкст тєкст тєкст',
         },
       ],
     },
@@ -359,33 +527,29 @@ export const RUBRIC_PRESETS: Record<
     rulesSummary:
       'Насичений/темний фон факультету + текстура 70%, білий заголовок #F7FAFF, примусово синій дуотон + біла висічка #F7FAFF.',
     defaults: {
-      headline: 'ЩО ТАКЕ\nБЮДЖЕТ?',
+      headline: 'ЗАГОЛОВОК',
       numberText: '',
       showNumber: false,
       showMetadata: true,
       defaultInnerLayout: 'blocks',
-      listTitle: 'КЛЮЧОВІ ФАКТИ',
+      listTitle: 'ЗАГОЛОВОК',
       listItemsHtml: [
-        '<b>Бюджет ОСС</b> формується зі студентських внесків та фінансування університету;',
-        'Кожна <b>СО</b> може подати кошторис свого проєкту на розгляд Конгрегації;',
-        'Конгрегація Студентів затверджує бюджет більшістю голосів на відкритому засіданні;',
-        'Звітність про витрати публікується відкрито після завершення півріччя.',
+        'тєкст тєкст тєкст',
+        'тєкст тєкст тєкст',
+        'тєкст тєкст тєкст',
       ],
       blocks: [
         {
-          heading: 'ЯК ФОРМУЄТЬСЯ БЮДЖЕТ',
-          bodyHtml:
-            'Бюджет органів студентського самоврядування (<b>ОСС</b>) розподіляється між проєктами студентських організацій, СБО та гуртожитками.',
+          heading: 'ЗАГОЛОВОК',
+          bodyHtml: 'тєкст тєкст тєкст',
         },
         {
-          heading: 'ХТО УХВАЛЮЄ РІШЕННЯ',
-          bodyHtml:
-            '<b>Конгрегація Студентів</b> — вищий представницький орган студентства НаУКМА, який контролює прозорість кожної гривні.',
+          heading: 'ЗАГОЛОВОК',
+          bodyHtml: 'тєкст тєкст тєкст',
         },
         {
-          heading: 'ЯК ПОДАТИ ПРОЄКТ',
-          bodyHtml:
-            'Заповніть форму кошторису за <b>5 днів</b> до чергового засідання та презентуйте ідею делегатам.',
+          heading: 'ЗАГОЛОВОК',
+          bodyHtml: 'тєкст тєкст тєкст',
         },
       ],
     },
@@ -398,33 +562,29 @@ export const RUBRIC_PRESETS: Record<
     rulesSummary:
       'Фон #052159 + текстура 70%, заголовок #F7FAFF, примусово синій дуотон + біла висічка #F7FAFF.',
     defaults: {
-      headline: 'РІЗНИЦЯ МІЖ\nСК ТА КС?!',
+      headline: 'ЗАГОЛОВОК',
       numberText: '',
       showNumber: false,
       showMetadata: false,
       defaultInnerLayout: 'blocks',
-      listTitle: 'ХТО ЗА ЩО ВІДПОВІДАЄ',
+      listTitle: 'ЗАГОЛОВОК',
       listItemsHtml: [
-        '<b>КС (Конгрегація)</b> — законодавчий орган: ухвалює бюджет, положення та контролює СК;',
-        '<b>СК (Студентська Колегія)</b> — виконавчий орган: реалізує події, ініціативи та сервіси;',
-        '<b>КРК</b> — незалежний контроль дотримання норм і бюджетної дисципліни;',
-        '<b>СВК</b> — організовує прозорі студентські вибори в Могилянці.',
+        'тєкст тєкст тєкст',
+        'тєкст тєкст тєкст',
+        'тєкст тєкст тєкст',
       ],
       blocks: [
         {
-          heading: 'КОНГРЕГАЦІЯ СТУДЕНТІВ',
-          bodyHtml:
-            'Представницький і нормотворчий орган, до якого обираються делегати від <b>усіх факультетів</b> НаУКМА. Ухвалює бюджет та ключові рішення.',
+          heading: 'ЗАГОЛОВОК',
+          bodyHtml: 'тєкст тєкст тєкст',
         },
         {
-          heading: 'СТУДЕНТСЬКА КОЛЕГІЯ',
-          bodyHtml:
-            'Виконавчий орган студентського самоврядування, який втілює проєкти, події та щоденну операційну роботу для спільноти.',
+          heading: 'ЗАГОЛОВОК',
+          bodyHtml: 'тєкст тєкст тєкст',
         },
         {
-          heading: 'ЧОМУ ЦЕ ВАЖЛИВО',
-          bodyHtml:
-            'Поділ гілок влади гарантує <b>підзвітність, прозорість</b> і реальний вплив кожного студента.',
+          heading: 'ЗАГОЛОВОК',
+          bodyHtml: 'тєкст тєкст тєкст',
         },
       ],
     },
@@ -437,32 +597,29 @@ export const RUBRIC_PRESETS: Record<
     rulesSummary:
       'Вільний режим у межах фірмової палітри НаУКМА: обирайте будь-який фон, колір заголовка, режим фото та вмикайте/вимикайте білу висічку.',
     defaults: {
-      headline: 'СПЕЦПРОЄКТ\nКС НаУКМА',
+      headline: 'ЗАГОЛОВОК',
       numberText: '2027',
       showNumber: false,
       showMetadata: true,
       defaultInnerLayout: 'blocks',
-      listTitle: 'ГОЛОВНЕ',
+      listTitle: 'ЗАГОЛОВОК',
       listItemsHtml: [
-        'Вільне поєднання кольорів фону та заголовка з <b>палітри НаУКМА</b>;',
-        'Фірмові текстури паперу та зерно застосовуються автоматично;',
-        'Ви можете вмикати або вимикати білу ламану висічку для фото.',
+        'тєкст тєкст тєкст',
+        'тєкст тєкст тєкст',
+        'тєкст тєкст тєкст',
       ],
       blocks: [
         {
-          heading: 'ГОЛОВНА ТЕМА',
-          bodyHtml:
-            'Використовуйте режим <b>Фрістайл</b> для нестандартних спецпроєктів, привітань, опитувань або партнерських публікацій.',
+          heading: 'ЗАГОЛОВОК',
+          bodyHtml: 'тєкст тєкст тєкст',
         },
         {
-          heading: 'ДЕТАЛІ',
-          bodyHtml:
-            'Усі шрифти, пропорції та текстури брендбуку КС НаУКМА зберігаються автоматично.',
+          heading: 'ЗАГОЛОВОК',
+          bodyHtml: 'тєкст тєкст тєкст',
         },
         {
-          heading: 'КОНТАКТИ',
-          bodyHtml:
-            'Пишіть нам у дірект або звертайтеся до делегатів свого факультету.',
+          heading: 'ЗАГОЛОВОК',
+          bodyHtml: 'тєкст тєкст тєкст',
         },
       ],
     },
@@ -505,6 +662,60 @@ export function isLightHex(hex: string): boolean {
   const g = (n >> 8) & 255;
   const b = n & 255;
   return 0.299 * r + 0.587 * g + 0.114 * b > 175;
+}
+
+function relativeLuminance(hex: string): number {
+  const clean = hex.replace('#', '').trim();
+  const full =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean;
+  if (full.length !== 6) return 0;
+  const toLinear = (c: number) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  const r = parseInt(full.slice(0, 2), 16);
+  const g = parseInt(full.slice(2, 4), 16);
+  const b = parseInt(full.slice(4, 6), 16);
+  if ([r, g, b].some((v) => Number.isNaN(v))) return 0;
+  return 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+}
+
+export function contrastRatio(hexA: string, hexB: string): number {
+  const l1 = relativeLuminance(hexA);
+  const l2 = relativeLuminance(hexB);
+  const hi = Math.max(l1, l2);
+  const lo = Math.min(l1, l2);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/**
+ * Ensures cover metadata remains clearly legible on any faculty or custom background:
+ * on dark/mid-tone backgrounds where muted gray/blue lacks contrast (e.g. ochre #B08733,
+ * orange #ED6B40, teal #1E8E96, medium green/purple), automatically brightens toward
+ * #DEE8FF or crisp #FFFFFF white.
+ */
+function resolveReadableMetaColor(
+  bgHex: string,
+  defaultMetaHex: string,
+  bgIsLight: boolean
+): string {
+  if (bgIsLight) {
+    if (contrastRatio(bgHex, defaultMetaHex) >= 4.5) return defaultMetaHex;
+    if (contrastRatio(bgHex, COLORS.ksDarkBlue) >= 4.5) return COLORS.ksDarkBlue;
+    return COLORS.deepNavy;
+  }
+  if (contrastRatio(bgHex, defaultMetaHex) >= 4.8) {
+    return defaultMetaHex;
+  }
+  if (contrastRatio(bgHex, COLORS.lightBgAlt) >= 5.5) {
+    return COLORS.lightBgAlt;
+  }
+  return '#FFFFFF';
 }
 
 export function resolveTheme(config: RubricConfigState): ResolvedTheme {
@@ -572,7 +783,11 @@ export function resolveTheme(config: RubricConfigState): ResolvedTheme {
         rubric: 'explainer',
         coverBg: config.explainerBgColor,
         coverBgTextureOpacity: bgIsLight ? 0.15 : 0.7,
-        coverMetaColor: bgIsLight ? COLORS.ksDarkBlue : COLORS.mutedGrayLight,
+        coverMetaColor: resolveReadableMetaColor(
+          config.explainerBgColor,
+          bgIsLight ? COLORS.ksDarkBlue : COLORS.mutedGrayLight,
+          bgIsLight
+        ),
         coverTitleColor: bgIsLight ? COLORS.ksDarkBlue : COLORS.cutoutWhite,
         coverArrowColor: bgIsLight ? COLORS.ksDarkBlue : COLORS.cutoutWhite,
         coverTextHasPaperTexture: !bgIsLight,
@@ -620,7 +835,11 @@ export function resolveTheme(config: RubricConfigState): ResolvedTheme {
         rubric: 'freestyle',
         coverBg: config.freestyleBgColor,
         coverBgTextureOpacity: bgIsLight ? 0.12 : 0.7,
-        coverMetaColor: bgIsLight ? COLORS.mutedSlate : COLORS.lightBgAlt,
+        coverMetaColor: resolveReadableMetaColor(
+          config.freestyleBgColor,
+          bgIsLight ? COLORS.mutedSlate : COLORS.lightBgAlt,
+          bgIsLight
+        ),
         coverTitleColor: config.freestyleTitleColor,
         coverArrowColor: config.freestyleTitleColor,
         coverTextHasPaperTexture: titleIsLight,

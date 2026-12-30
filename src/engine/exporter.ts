@@ -1,8 +1,107 @@
 import JSZip from 'jszip';
 import { getFormatSpec, resolveTheme } from '../constants/brandbook';
 import type { CarouselProject, Slide } from '../types';
+import { normalizeProject } from '../utils/storage';
 import { renderSlideToCanvas } from './canvasRenderer';
 import { renderSlideToEditableSvg } from './svgExporter';
+
+export const PROJECT_DESIGN_FORMAT = 'ks-naukma-carousel-project';
+export const PROJECT_ZIP_ENTRY_NAME = 'project.ksdesign.json';
+
+interface ProjectDesignEnvelope {
+  format: typeof PROJECT_DESIGN_FORMAT;
+  version: number;
+  exportedAt: string;
+  project: CarouselProject;
+}
+
+export function serializeProjectEnvelope(project: CarouselProject): string {
+  const envelope: ProjectDesignEnvelope = {
+    format: PROJECT_DESIGN_FORMAT,
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    project,
+  };
+  return JSON.stringify(envelope, null, 2);
+}
+
+/** Export the complete editable project as a shareable .ksdesign file */
+export function exportProjectDesignFile(project: CarouselProject): void {
+  const json = serializeProjectEnvelope(project);
+  const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+  const prefix = slugifyTitle(project.slides[0]);
+  triggerDownload(blob, `KS_NaUKMA_${prefix}.ksdesign`);
+}
+
+/**
+ * Import a shared editable design from either:
+ * - a standalone `.ksdesign` / `.json` project file, OR
+ * - an exported post `.zip` archive (auto-reads `project.ksdesign.json` inside it!)
+ */
+export async function importProjectDesignFile(
+  file: File
+): Promise<CarouselProject> {
+  let rawJsonText = '';
+  const lowerName = file.name.toLowerCase();
+
+  if (lowerName.endsWith('.zip')) {
+    const zip = await JSZip.loadAsync(file);
+    const entry =
+      zip.file(PROJECT_ZIP_ENTRY_NAME) ??
+      zip.file(/\.ksdesign(?:\.json)?$/i)[0] ??
+      null;
+    if (!entry) {
+      throw new Error(
+        'У цьому ZIP-архіві немає файлу проєкту (project.ksdesign.json). Збережіть пост або проєкт через нову версію генератора.'
+      );
+    }
+    rawJsonText = await entry.async('string');
+  } else {
+    rawJsonText = await file.text();
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJsonText);
+  } catch {
+    throw new Error(
+      'Не вдалося прочитати файл проєкту. Оберіть файл .ksdesign, .json або .zip, збережений із цього генератора.'
+    );
+  }
+
+  const candidate: Partial<CarouselProject> | undefined =
+    parsed &&
+    typeof parsed === 'object' &&
+    'project' in parsed &&
+    (parsed as { project?: unknown }).project &&
+    typeof (parsed as { project?: unknown }).project === 'object'
+      ? ((parsed as ProjectDesignEnvelope).project as Partial<CarouselProject>)
+      : (parsed as Partial<CarouselProject>);
+
+  const normalized = normalizeProject(candidate);
+  if (!normalized) {
+    throw new Error(
+      'Файл не містить коректної структури каруселі КС НаУКМА.'
+    );
+  }
+
+  // Mark all imported slides as edited so switching rubrics won't overwrite the author's texts
+  const innerEdited: Record<string, boolean> = { ...normalized.edited.innerSlides };
+  for (const s of normalized.slides) {
+    if (s.type === 'inner') innerEdited[s.id] = true;
+  }
+
+  return {
+    ...normalized,
+    activeSlideIndex: 0,
+    edited: {
+      coverHeadline: true,
+      coverNumber: true,
+      coverMetadata: true,
+      innerSlides: innerEdited,
+    },
+  };
+}
 
 function triggerDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -34,13 +133,25 @@ async function ensureFontsReady(): Promise<void> {
   }
 }
 
+const UK_TRANSLIT_MAP: Record<string, string> = {
+  а: 'a', б: 'b', в: 'v', г: 'h', ґ: 'g', д: 'd', е: 'e', є: 'ye', ж: 'zh',
+  з: 'z', и: 'y', і: 'i', ї: 'yi', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n',
+  о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'kh', ц: 'ts',
+  ч: 'ch', ш: 'sh', щ: 'shch', ь: '', ю: 'yu', я: 'ya', ё: 'yo', ы: 'y',
+  э: 'e', ъ: '',
+};
+
 function slugifyTitle(cover: Slide): string {
   const raw = cover.type === 'cover' ? cover.headline : 'ks-carousel';
-  const cleaned = raw
-    .toLowerCase()
-    .replace(/\s+/g, '-')
-    .replace(/[^a-zа-яіїєґ0-9-]/gi, '')
-    .slice(0, 36);
+  const transliterated = Array.from(raw.toLowerCase())
+    .map((ch) => (ch in UK_TRANSLIT_MAP ? UK_TRANSLIT_MAP[ch] : ch))
+    .join('');
+  const cleaned = transliterated
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 36)
+    .replace(/-+$/g, '');
   return cleaned || 'ks-carousel';
 }
 
@@ -138,13 +249,18 @@ export async function exportPostBundle(
     svgFolder.file(`${num}_${role}.svg`, svgText);
   }
 
+  // 3. Embed editable KS Generator project file so teammates can re-import the ZIP directly!
+  zip.file(PROJECT_ZIP_ENTRY_NAME, serializeProjectEnvelope(project));
+
   zip.file(
     'README.txt',
     `Конгрегація Студентів НаУКМА — Пакет поста (${spec.width}x${spec.height}, ${spec.subtitle})\n\n` +
-      `Папки всередині архіву:\n` +
-      `- png/        — готові растрові слайди для публікації в Instagram.\n` +
-      `- svg-figma/  — пошарові векторні SVG-файли з редагованими текстами, стікерами та висічкою.\n` +
-      `                Просто перетягніть .svg файли у Figma, щоб за потреби докрутити макет.\n`
+      `Файли всередині архіву:\n` +
+      `- png/                  — готові растрові слайди для публікації в Instagram.\n` +
+      `- svg-figma/            — пошарові векторні SVG-файли з редагованими текстами, стікерами та висічкою.\n` +
+      `                          Просто перетягніть .svg файли у Figma, щоб за потреби докрутити макет.\n` +
+      `- project.ksdesign.json — файл проєкту для генератора КС НаУКМА.\n` +
+      `                          Інша людина може натиснути «Імпорт дизайну» і завантажити цей .zip або .ksdesign файл, щоб відредагувати макет.\n`
   );
 
   const zipBlob = await zip.generateAsync({ type: 'blob' });

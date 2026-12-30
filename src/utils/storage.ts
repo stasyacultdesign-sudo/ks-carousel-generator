@@ -67,6 +67,115 @@ function normalizePhoto(raw: Partial<CoverPhoto> & { src: string }): CoverPhoto 
     rotation: raw.rotation ?? -8,
     cutoutSeed: raw.cutoutSeed ?? 1,
     whiteReplaceColor: raw.whiteReplaceColor ?? COLORS.cutoutWhite,
+    withCutout: typeof raw.withCutout === 'boolean' ? raw.withCutout : undefined,
+    flipX: Boolean(raw.flipX),
+    flipY: Boolean(raw.flipY),
+    group72Colors:
+      Array.isArray(raw.group72Colors) && raw.group72Colors.length === 5
+        ? ([
+            raw.group72Colors[0],
+            raw.group72Colors[1],
+            raw.group72Colors[2],
+            raw.group72Colors[3],
+            raw.group72Colors[4],
+          ] as [string, string, string, string, string])
+        : undefined,
+  };
+}
+
+export function normalizeProject(
+  parsed: Partial<CarouselProject> | null | undefined
+): CarouselProject | null {
+  if (
+    !parsed ||
+    typeof parsed !== 'object' ||
+    !parsed.config ||
+    !Array.isArray(parsed.slides) ||
+    parsed.slides.length === 0 ||
+    parsed.slides[0]?.type !== 'cover'
+  ) {
+    return null;
+  }
+
+  const fallback = createDefaultProject();
+  const cfg = {
+    ...fallback.config,
+    ...parsed.config,
+  };
+
+  const slides = parsed.slides.map((s) => {
+    if (s.type === 'cover') {
+      const c = s as Partial<CoverSlide> & { photo?: CoverPhoto | null };
+      const showNum = c.showNumber ?? true;
+      const safeNumberText =
+        showNum && !(c.numberText ?? '').trim()
+          ? '№ 2'
+          : c.numberText ?? '№ 2';
+
+      let photos: CoverPhoto[] = [];
+      if (Array.isArray(c.photos)) {
+        photos = c.photos.filter((p) => p && p.src).map(normalizePhoto);
+      } else if (c.photo && c.photo.src) {
+        photos = [normalizePhoto(c.photo)];
+      }
+
+      const fallbackCover = fallback.slides[0] as CoverSlide;
+      return {
+        ...fallbackCover,
+        ...c,
+        // Clamp cover headline to official brandbook range 100–125 pt
+        headlineSize: Math.max(100, Math.min(125, c.headlineSize ?? 123)),
+        headlineOutline: Boolean(c.headlineOutline),
+        // Fixed brandbook cover number size (146 pt)
+        numberSize: 146,
+        numberText: safeNumberText,
+        photos,
+        stickers: (c.stickers ?? []).map((st) => ({
+          ...st,
+          strokeColor: st.strokeColor ?? COLORS.cutoutWhite,
+        })),
+      } as CoverSlide;
+    }
+    const inn = s as Partial<InnerSlide>;
+    return {
+      ...inn,
+      // Fixed brandbook inner slide sizes (75:12696, 87:19469, 87:19608, 87:19612)
+      listTitleSize: 130,
+      listFontSize: 50,
+      blocksHeadingSize: 130,
+      blocksFontSize: 50,
+      bgColor: inn.bgColor ?? null,
+      bgShade: inn.bgShade ?? 'dark',
+      customAccentColor: inn.customAccentColor ?? null,
+      accentShade: inn.accentShade ?? 'base',
+      photos: Array.isArray(inn.photos)
+        ? inn.photos.filter((p) => p && p.src).map(normalizePhoto)
+        : [],
+      stickers: Array.isArray(inn.stickers)
+        ? inn.stickers.map((st) => ({
+            ...st,
+            strokeColor: st.strokeColor ?? COLORS.cutoutWhite,
+          }))
+        : [],
+    } as InnerSlide;
+  });
+
+  const clampedIndex = Math.max(
+    0,
+    Math.min(parsed.activeSlideIndex ?? 0, slides.length - 1)
+  );
+
+  return {
+    version: 3,
+    config: cfg,
+    slides,
+    activeSlideIndex: clampedIndex,
+    edited: {
+      coverHeadline: parsed.edited?.coverHeadline ?? true,
+      coverNumber: parsed.edited?.coverNumber ?? true,
+      coverMetadata: parsed.edited?.coverMetadata ?? true,
+      innerSlides: parsed.edited?.innerSlides ?? {},
+    },
   };
 }
 
@@ -78,89 +187,10 @@ export function loadDraft(): CarouselProject {
       localStorage.getItem(LEGACY_KEYS[1]);
     if (!raw) return createDefaultProject();
     const parsed = JSON.parse(raw) as Partial<CarouselProject>;
-    if (
-      !parsed ||
-      typeof parsed !== 'object' ||
-      !parsed.config ||
-      !Array.isArray(parsed.slides) ||
-      parsed.slides.length === 0 ||
-      parsed.slides[0].type !== 'cover'
-    ) {
-      return createDefaultProject();
-    }
-
-    const fallback = createDefaultProject();
-    const cfg = {
-      ...fallback.config,
-      ...parsed.config,
-    };
-
-    const slides = parsed.slides.map((s) => {
-      if (s.type === 'cover') {
-        const c = s as Partial<CoverSlide> & { photo?: CoverPhoto | null };
-        const showNum = c.showNumber ?? true;
-        const safeNumberText =
-          showNum && !(c.numberText ?? '').trim()
-            ? '№ 2'
-            : c.numberText ?? '№ 2';
-
-        let photos: CoverPhoto[] = [];
-        if (Array.isArray(c.photos)) {
-          photos = c.photos.filter((p) => p && p.src).map(normalizePhoto);
-        } else if (c.photo && c.photo.src) {
-          photos = [normalizePhoto(c.photo)];
-        }
-
-        const fallbackCover = fallback.slides[0] as CoverSlide;
-        return {
-          ...fallbackCover,
-          ...c,
-          // Clamp cover headline to official brandbook range 100–125 pt
-          headlineSize: Math.max(100, Math.min(125, c.headlineSize ?? 123)),
-          // Fixed brandbook cover number size (146 pt)
-          numberSize: 146,
-          numberText: safeNumberText,
-          photos,
-          stickers: (c.stickers ?? []).map((st) => ({
-            ...st,
-            strokeColor: st.strokeColor ?? COLORS.cutoutWhite,
-          })),
-        } as CoverSlide;
-      }
-      const inn = s as Partial<InnerSlide>;
-      return {
-        ...inn,
-        // Fixed brandbook inner slide sizes (75:12696, 87:19469, 87:19608, 87:19612)
-        listTitleSize: 130,
-        listFontSize: 50,
-        blocksHeadingSize: 130,
-        blocksFontSize: 50,
-        bgColor: inn.bgColor ?? null,
-        bgShade: inn.bgShade ?? 'dark',
-        customAccentColor: inn.customAccentColor ?? null,
-        accentShade: inn.accentShade ?? 'base',
-        photos: Array.isArray(inn.photos)
-          ? inn.photos.filter((p) => p && p.src).map(normalizePhoto)
-          : [],
-        stickers: Array.isArray(inn.stickers)
-          ? inn.stickers.map((st) => ({
-              ...st,
-              strokeColor: st.strokeColor ?? COLORS.cutoutWhite,
-            }))
-          : [],
-      } as InnerSlide;
-    });
-
-    const clampedIndex = Math.max(
-      0,
-      Math.min(parsed.activeSlideIndex ?? 0, slides.length - 1)
-    );
-
+    const normalized = normalizeProject(parsed);
+    if (!normalized) return createDefaultProject();
     return {
-      version: 3,
-      config: cfg,
-      slides,
-      activeSlideIndex: clampedIndex,
+      ...normalized,
       edited: {
         coverHeadline: parsed.edited?.coverHeadline ?? false,
         coverNumber: parsed.edited?.coverNumber ?? false,

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   BookMarked,
   ChevronLeft,
@@ -12,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import type { UiTheme } from '../types';
+import { resolvePublicUrl } from '../utils/publicUrl';
 
 const pdfWorkerUrl = new URL(
   'pdfjs-dist/build/pdf.worker.min.mjs',
@@ -31,7 +33,7 @@ async function loadBrandbookPdf(): Promise<PDFDocumentProxy> {
     cachedPdfPromise = (async () => {
       const pdfjs = await import('pdfjs-dist');
       pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
-      const loadingTask = pdfjs.getDocument({ url: './brandbook.pdf' });
+      const loadingTask = pdfjs.getDocument({ url: resolvePublicUrl('brandbook.pdf') });
       return loadingTask.promise;
     })();
   }
@@ -237,10 +239,14 @@ export const BrandbookPdfModal: React.FC<BrandbookPdfModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [isOpen, onClose]);
 
   const jumpToPage = (pageNum: number) => {
@@ -257,7 +263,9 @@ export const BrandbookPdfModal: React.FC<BrandbookPdfModalProps> = ({
   const basePageWidth = Math.min(viewportW, 980);
   const targetWidth = Math.round(basePageWidth * zoom);
 
-  return (
+  const brandbookPdfHref = resolvePublicUrl('brandbook.pdf');
+
+  return createPortal(
     <div
       className={`fixed inset-0 z-[70] flex items-center justify-center p-2.5 backdrop-blur-sm sm:p-5 ${
         isTrian ? 'bg-[#082B28]/80' : 'bg-[#03122E]/78'
@@ -265,6 +273,9 @@ export const BrandbookPdfModal: React.FC<BrandbookPdfModalProps> = ({
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="brandbook-pdf-modal-title"
         className={`flex h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-3xl shadow-2xl ${
           isLight
             ? 'bg-[#E8EFFD] text-[#03122E]'
@@ -298,6 +309,7 @@ export const BrandbookPdfModal: React.FC<BrandbookPdfModalProps> = ({
             </span>
             <div className="min-w-0">
               <h2
+                id="brandbook-pdf-modal-title"
                 className="truncate text-sm font-black uppercase tracking-tight sm:text-base"
                 style={{ fontFamily: 'var(--font-kyiv)' }}
               >
@@ -334,6 +346,7 @@ export const BrandbookPdfModal: React.FC<BrandbookPdfModalProps> = ({
                   disabled={currentPage <= 1}
                   onClick={() => jumpToPage(currentPage - 1)}
                   title="Попередня сторінка"
+                  aria-label="Попередня сторінка"
                   className="cursor-pointer rounded-full p-1 transition hover:bg-black/10 disabled:cursor-not-allowed disabled:opacity-30"
                 >
                   <ChevronLeft className="h-4 w-4" />
@@ -346,6 +359,7 @@ export const BrandbookPdfModal: React.FC<BrandbookPdfModalProps> = ({
                   disabled={currentPage >= numPages}
                   onClick={() => jumpToPage(currentPage + 1)}
                   title="Наступна сторінка"
+                  aria-label="Наступна сторінка"
                   className="cursor-pointer rounded-full p-1 transition hover:bg-black/10 disabled:cursor-not-allowed disabled:opacity-30"
                 >
                   <ChevronRight className="h-4 w-4" />
@@ -365,6 +379,7 @@ export const BrandbookPdfModal: React.FC<BrandbookPdfModalProps> = ({
                   type="button"
                   onClick={() => setZoom((z) => Math.max(0.6, Number((z - 0.15).toFixed(2))))}
                   title="Зменшити"
+                  aria-label="Зменшити масштаб"
                   className="cursor-pointer rounded-full p-1 transition hover:bg-black/10"
                 >
                   <ZoomOut className="h-4 w-4" />
@@ -373,6 +388,7 @@ export const BrandbookPdfModal: React.FC<BrandbookPdfModalProps> = ({
                   type="button"
                   onClick={() => setZoom(1)}
                   title="Скинути масштаб (100%)"
+                  aria-label="Скинути масштаб до 100%"
                   className="cursor-pointer px-1 font-mono text-[11px] font-bold"
                 >
                   {Math.round(zoom * 100)}%
@@ -381,6 +397,7 @@ export const BrandbookPdfModal: React.FC<BrandbookPdfModalProps> = ({
                   type="button"
                   onClick={() => setZoom((z) => Math.min(1.8, Number((z + 0.15).toFixed(2))))}
                   title="Збільшити"
+                  aria-label="Збільшити масштаб"
                   className="cursor-pointer rounded-full p-1 transition hover:bg-black/10"
                 >
                   <ZoomIn className="h-4 w-4" />
@@ -392,7 +409,7 @@ export const BrandbookPdfModal: React.FC<BrandbookPdfModalProps> = ({
           {/* Right Action Buttons (neutral by default, accent on hover) */}
           <div className="flex items-center gap-1.5">
             <a
-              href="./brandbook.pdf"
+              href={brandbookPdfHref}
               target="_blank"
               rel="noopener noreferrer"
               className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold transition hover:bg-[#1E8E96] hover:text-[#F7FAFF] ${
@@ -407,7 +424,7 @@ export const BrandbookPdfModal: React.FC<BrandbookPdfModalProps> = ({
               <span className="hidden sm:inline">Нова вкладка</span>
             </a>
             <a
-              href="./brandbook.pdf"
+              href={brandbookPdfHref}
               download="Брендбук_КС_НаУКМА.pdf"
               className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-extrabold transition hover:bg-[#F5B012] hover:text-[#03122E] ${
                 isLight
@@ -459,7 +476,7 @@ export const BrandbookPdfModal: React.FC<BrandbookPdfModalProps> = ({
                 {errorMsg}
               </p>
               <a
-                href="./brandbook.pdf"
+                href={brandbookPdfHref}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="rounded-full bg-[#0075B2] px-4 py-2 text-xs font-bold text-[#F7FAFF]"
@@ -482,6 +499,7 @@ export const BrandbookPdfModal: React.FC<BrandbookPdfModalProps> = ({
           ) : null}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   BookMarked,
   BookOpen,
@@ -62,11 +62,37 @@ const GUIDE_STEPS = [
 ];
 
 export const HelpContactWidget: React.FC<HelpContactWidgetProps> = ({ uiTheme }) => {
+  const widgetRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [brandbookOpen, setBrandbookOpen] = useState(false);
   const [copiedField, setCopiedField] = useState<'phone' | 'email' | 'instagram' | null>(null);
   const isLight = uiTheme === 'light';
   const isTrian = uiTheme === 'trian';
+
+  // Auto-close Guide & Contact popover the instant the user interacts anywhere outside it
+  // (capture phase guarantees it fires even when canvas text/photos call stopPropagation())
+  useEffect(() => {
+    if (!open) return;
+    const closeIfOutside = (target: EventTarget | null) => {
+      if (!widgetRef.current) return;
+      if (target instanceof Node && !widgetRef.current.contains(target)) {
+        setOpen(false);
+      }
+    };
+    const onPointerDown = (e: PointerEvent) => closeIfOutside(e.target);
+    const onFocusIn = (e: FocusEvent) => closeIfOutside(e.target);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('focusin', onFocusIn, true);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('focusin', onFocusIn, true);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
 
   const copyText = (field: 'phone' | 'email' | 'instagram', text: string) => {
     navigator.clipboard?.writeText(text);
@@ -75,7 +101,10 @@ export const HelpContactWidget: React.FC<HelpContactWidgetProps> = ({ uiTheme })
   };
 
   return (
-    <div className="fixed bottom-14 right-3 z-40 flex flex-col items-end sm:bottom-5 sm:right-5 sm:z-50">
+    <div
+      ref={widgetRef}
+      className="fixed bottom-14 right-3 z-40 flex flex-col items-end sm:bottom-5 sm:right-5"
+    >
       {/* Expanded Guide & Contact Popover */}
       {open && (
         <div
@@ -271,6 +300,7 @@ export const HelpContactWidget: React.FC<HelpContactWidgetProps> = ({ uiTheme })
                     type="button"
                     onClick={() => copyText('instagram', '@stasya.cult')}
                     title="Скопіювати Instagram"
+                    aria-label="Скопіювати Instagram"
                     className={`cursor-pointer rounded-xl p-3 transition ${
                       isLight
                         ? 'bg-[#FFFFFF] text-[#062159] shadow-sm hover:bg-[#EAF0FF]'
@@ -310,6 +340,7 @@ export const HelpContactWidget: React.FC<HelpContactWidgetProps> = ({ uiTheme })
                     type="button"
                     onClick={() => copyText('phone', '095 699 3024')}
                     title="Скопіювати номер"
+                    aria-label="Скопіювати номер телефону"
                     className={`cursor-pointer rounded-xl p-3 transition ${
                       isLight
                         ? 'bg-[#FFFFFF] text-[#062159] shadow-sm hover:bg-[#EAF0FF]'
@@ -349,6 +380,7 @@ export const HelpContactWidget: React.FC<HelpContactWidgetProps> = ({ uiTheme })
                     type="button"
                     onClick={() => copyText('email', 'sl.lytvynenko@ukma.edu.ua')}
                     title="Скопіювати пошту"
+                    aria-label="Скопіювати пошту"
                     className={`cursor-pointer rounded-xl p-3 transition ${
                       isLight
                         ? 'bg-[#FFFFFF] text-[#062159] shadow-sm hover:bg-[#EAF0FF]'

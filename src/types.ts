@@ -63,6 +63,14 @@ export interface CoverPhoto {
   cutoutSeed: number;
   /** Replacement color strictly for white/highlight tones on photo (shadows always remain KS blue!) */
   whiteReplaceColor: string;
+  /** Optional per-photo override for white paper cutout outline (especially on inner slides) */
+  withCutout?: boolean;
+  /** Mirror photo horizontally (left <-> right) */
+  flipX?: boolean;
+  /** Mirror photo vertically (top <-> bottom) */
+  flipY?: boolean;
+  /** Special multi-layer exception (Group 72 voting collage): 5 independent layer colors [box, hand1, hand2, hand3, hand4] */
+  group72Colors?: [string, string, string, string, string];
 }
 
 export interface StickerItem {
@@ -85,6 +93,8 @@ export interface CoverSlide {
   showMetadata: boolean;
   headline: string;
   headlineSize: number;
+  /** Explainer / Freestyle optional white paper outline (#0A3D8F fill + 20px outside #F7FAFF stroke) */
+  headlineOutline?: boolean;
   numberText: string;
   numberSize: number;
   showNumber: boolean;

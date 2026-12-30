@@ -14,6 +14,9 @@
  *      megaphone handle / paper stack instead of collapsing into a 4-corner rectangle!)
  */
 
+import { isDarkPhotoColorHex } from '../constants/brandbook';
+import { resolvePublicUrl } from '../utils/publicUrl';
+
 export interface Point {
   x: number;
   y: number;
@@ -101,12 +104,13 @@ function mulberry32(seed: number): () => number {
 }
 
 export function loadImage(src: string): Promise<HTMLImageElement> {
+  const resolved = resolvePublicUrl(src);
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error(`Не вдалося завантажити зображення: ${src}`));
-    img.src = src;
+    img.onerror = () => reject(new Error(`Не вдалося завантажити зображення: ${resolved}`));
+    img.src = resolved;
   });
 }
 
@@ -395,11 +399,33 @@ export function applyDuotoneAndGrain(
   const whiteHex = options.whiteReplaceHex || '#F7FAFF';
   const hasCustomWhite =
     whiteHex.toUpperCase() !== '#F7FAFF' && whiteHex.toUpperCase() !== '#FFFFFF';
+  const isDarkCustom = hasCustomWhite && isDarkPhotoColorHex(whiteHex);
   const highlightRgb: [number, number, number] = hasCustomWhite
     ? hexToRgb(whiteHex)
     : [228, 238, 255]; // #E4EEFF crisp Figma paper-blue white
 
-  if (options.mode === 'blue-duotone') {
+  if (isDarkCustom) {
+    // Smart dark-color inversion: user picked a dark custom color ->
+    // dark/shadow areas become the chosen dark color, while light/bright areas become vivid KS Blue!
+    const darkAnchor = mixRgb(highlightRgb, [0, 0, 0], 0.25);
+    const ksMidBlue: [number, number, number] = [28, 96, 214];    // #1C60D6 rich KS cobalt
+    const ksBrightBlue: [number, number, number] = [110, 168, 255]; // #6EA8FF vivid legible KS blue
+
+    for (let i = 0; i < 256; i++) {
+      const t = i / 255;
+      let rgb: [number, number, number];
+      if (t < 0.34) {
+        rgb = mixRgb(darkAnchor, highlightRgb, t / 0.34);
+      } else if (t < 0.66) {
+        rgb = mixRgb(highlightRgb, ksMidBlue, (t - 0.34) / 0.32);
+      } else {
+        rgb = mixRgb(ksMidBlue, ksBrightBlue, (t - 0.66) / 0.34);
+      }
+      lutR[i] = clamp255(rgb[0]);
+      lutG[i] = clamp255(rgb[1]);
+      lutB[i] = clamp255(rgb[2]);
+    }
+  } else if (options.mode === 'blue-duotone') {
     // Blacks/shadows stay pure KS deep blue (#03122E -> #062159 -> #0D52BF);
     // ONLY bright/white areas map smoothly to `highlightRgb`!
     const upperMid = hasCustomWhite
@@ -949,4 +975,101 @@ export function extractJaggedCutoutPolygons(
       y: (p.y - pad) / gridScale,
     }));
   });
+}
+
+let group72LayersPromise: Promise<Array<HTMLImageElement | null>> | null = null;
+
+function loadGroup72LayerImages(): Promise<Array<HTMLImageElement | null>> {
+  if (group72LayersPromise) return group72LayersPromise;
+  const files = [
+    './assets/group72/box.png',
+    './assets/group72/hand1.png',
+    './assets/group72/hand2.png',
+    './assets/group72/hand3.png',
+    './assets/group72/hand4.png',
+  ];
+  group72LayersPromise = Promise.all(
+    files.map((url) => loadImage(url).catch(() => null))
+  );
+  return group72LayersPromise;
+}
+
+/**
+ * Special multi-color voting collage renderer (exact Group 72.svg Figma fidelity):
+ * - 5 aligned transparent grayscale layers (box + 4 hands with soft gradient wrist fades)
+ * - Layer 0 (box): 'color' blend for default #03122E (clean white ballot box with navy shadows),
+ *   or 'multiply' blend when user chooses a custom color so the box visibly changes hue!
+ * - Layers 1–4 (hands): 'multiply' blend with each hand's independent color
+ * - Exact 3 Figma paper textures per layer (0.5 luminosity, 0.2 multiply, 0.5 overlay), masked cleanly
+ */
+export async function renderGroup72CompositeCanvas(
+  colors: [string, string, string, string, string],
+  textures: FigmaTextures
+): Promise<HTMLCanvasElement> {
+  const layerImgs = await loadGroup72LayerImages();
+  const firstValid = layerImgs.find((img): img is HTMLImageElement => Boolean(img));
+  const w = firstValid ? firstValid.naturalWidth || 1208 : 1208;
+  const h = firstValid ? firstValid.naturalHeight || 788 : 788;
+
+  const out = document.createElement('canvas');
+  out.width = w;
+  out.height = h;
+  const octx = out.getContext('2d')!;
+
+  const scratch = document.createElement('canvas');
+  scratch.width = w;
+  scratch.height = h;
+  const sctx = scratch.getContext('2d')!;
+
+  for (let i = 0; i < 5; i++) {
+    const img = layerImgs[i];
+    if (!img) continue;
+    const hex = colors[i] || '#03122E';
+
+    sctx.globalCompositeOperation = 'source-over';
+    sctx.globalAlpha = 1;
+    sctx.clearRect(0, 0, w, h);
+    sctx.drawImage(img, 0, 0, w, h);
+
+    // Apply layer color blend matching Group 72.svg
+    sctx.save();
+    sctx.globalCompositeOperation =
+      i === 0 && hex.toLowerCase() === '#03122e' ? 'color' : 'multiply';
+    sctx.fillStyle = hex;
+    sctx.fillRect(0, 0, w, h);
+    sctx.restore();
+
+    // Exact Group 72.svg paper textures (0.5 luminosity, 0.2 multiply, 0.5 overlay)
+    if (textures.paperCutout) {
+      sctx.save();
+      sctx.globalCompositeOperation = 'luminosity';
+      sctx.globalAlpha = 0.5;
+      drawImageCover(sctx, textures.paperCutout, 0, 0, w, h);
+      sctx.restore();
+    }
+    if (textures.paperMultiply) {
+      sctx.save();
+      sctx.globalCompositeOperation = 'multiply';
+      sctx.globalAlpha = 0.2;
+      drawImageCover(sctx, textures.paperMultiply, 0, 0, w, h);
+      sctx.restore();
+    }
+    if (textures.photoOverlay) {
+      sctx.save();
+      sctx.globalCompositeOperation = 'overlay';
+      sctx.globalAlpha = 0.5;
+      drawImageCover(sctx, textures.photoOverlay, 0, 0, w, h);
+      sctx.restore();
+    }
+
+    // Clip strictly to the layer's alpha mask (including gradient wrist fades!)
+    sctx.globalCompositeOperation = 'destination-in';
+    sctx.globalAlpha = 1;
+    sctx.drawImage(img, 0, 0, w, h);
+    sctx.globalCompositeOperation = 'source-over';
+
+    octx.drawImage(scratch, 0, 0);
+  }
+
+  return out;
 }

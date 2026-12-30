@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Image as ImageIcon, Loader2, Search, Sparkles, Upload, X } from 'lucide-react';
 import type { AssetManifest, AssetManifestItem, UiTheme } from '../types';
 import { removeUserPhotoBackground } from '../engine/imagePipeline';
+import { resolvePublicUrl } from '../utils/publicUrl';
 
 interface AssetPickerModalProps {
   isOpen: boolean;
@@ -44,9 +45,22 @@ export const AssetPickerModal: React.FC<AssetPickerModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [isOpen, onClose]);
+
+  useEffect(() => {
+    if (!isOpen) return;
     let active = true;
     setLoadingManifest(true);
-    fetch('./assets/manifest.json')
+    fetch(resolvePublicUrl('assets/manifest.json'))
       .then((res) => {
         if (!res.ok) throw new Error('manifest.json не знайдено');
         return res.json() as Promise<AssetManifest>;
@@ -140,12 +154,15 @@ export const AssetPickerModal: React.FC<AssetPickerModalProps> = ({
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-sm ${
+      className={`fixed inset-0 z-[60] flex items-center justify-center p-4 backdrop-blur-sm ${
         isTrian ? 'bg-[#082B28]/75' : 'bg-[#03122E]/70'
       }`}
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="asset-picker-modal-title"
         className={`flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl shadow-2xl ${
           isLight
             ? 'bg-[#F2F5FF] text-[#03122E]'
@@ -157,16 +174,19 @@ export const AssetPickerModal: React.FC<AssetPickerModalProps> = ({
       >
         {/* Header */}
         <div
-          className={`flex items-center justify-between px-6 py-4 ${
+          className={`flex items-center justify-between gap-3 px-4 py-3.5 sm:px-6 sm:py-4 ${
             isLight ? 'bg-[#FFFFFF]' : isTrian ? 'bg-[#135D57]' : 'bg-[#062159]/55'
           }`}
         >
-          <div>
-            <h2 className="text-lg font-extrabold tracking-tight">
+          <div className="min-w-0">
+            <h2
+              id="asset-picker-modal-title"
+              className="text-base font-extrabold tracking-tight sm:text-lg"
+            >
               {mode === 'replace' ? 'Замінити фото' : 'Додати фото на слайд'}
             </h2>
             <p
-              className={`text-xs ${
+              className={`text-[11px] sm:text-xs ${
                 isLight
                   ? 'text-[#5A678A]'
                   : isTrian
@@ -180,7 +200,7 @@ export const AssetPickerModal: React.FC<AssetPickerModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className={`cursor-pointer rounded-full p-2 transition ${
+            className={`shrink-0 cursor-pointer rounded-full p-2 transition ${
               isLight
                 ? 'bg-[#EAF0FF] text-[#062159] hover:bg-[#8D0517] hover:text-[#F7FAFF]'
                 : isTrian
@@ -195,14 +215,14 @@ export const AssetPickerModal: React.FC<AssetPickerModalProps> = ({
 
         {/* Tabs */}
         <div
-          className={`flex gap-2 px-6 py-3 ${
+          className={`flex gap-2 px-4 py-3 sm:px-6 ${
             isLight ? 'bg-[#EAF0FF]/70' : isTrian ? 'bg-[#0A3532]/75' : 'bg-[#03122E]'
           }`}
         >
           <button
             type="button"
             onClick={() => setTab('builtin')}
-            className={`flex cursor-pointer items-center gap-2 rounded-full px-4 py-2 text-sm font-bold transition ${
+            className={`flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-full px-3.5 py-2 text-xs font-bold transition sm:flex-none sm:px-4 sm:text-sm ${
               tab === 'builtin'
                 ? 'bg-[#1E8E96] text-[#F7FAFF] shadow-sm'
                 : isLight
@@ -212,13 +232,13 @@ export const AssetPickerModal: React.FC<AssetPickerModalProps> = ({
                 : 'bg-[#071A40] text-[#DEE8FF]/80 hover:bg-[#1E8E96] hover:text-[#F7FAFF]'
             }`}
           >
-            <ImageIcon className="h-4 w-4" />
-            Вбудований пак КС ({manifest.length - missingCount})
+            <ImageIcon className="h-4 w-4 shrink-0" />
+            <span>Вбудований пак КС ({manifest.length - missingCount})</span>
           </button>
           <button
             type="button"
             onClick={() => setTab('upload')}
-            className={`flex cursor-pointer items-center gap-2 rounded-full px-4 py-2 text-sm font-bold transition ${
+            className={`flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-full px-3.5 py-2 text-xs font-bold transition sm:flex-none sm:px-4 sm:text-sm ${
               tab === 'upload'
                 ? 'bg-[#ED6B40] text-[#F7FAFF] shadow-sm'
                 : isLight
@@ -228,8 +248,8 @@ export const AssetPickerModal: React.FC<AssetPickerModalProps> = ({
                 : 'bg-[#071A40] text-[#DEE8FF]/80 hover:bg-[#ED6B40] hover:text-[#F7FAFF]'
             }`}
           >
-            <Upload className="h-4 w-4" />
-            Завантажити з ПК (AI-вирізка)
+            <Upload className="h-4 w-4 shrink-0" />
+            <span>Завантажити з пристрою</span>
           </button>
         </div>
 
@@ -309,14 +329,15 @@ export const AssetPickerModal: React.FC<AssetPickerModalProps> = ({
                 <div className="flex h-48 flex-col items-center justify-center text-center opacity-75">
                   <p className="text-sm font-bold">Нічого не знайдено</p>
                   <p className="mt-1 text-xs">
-                    Спробуйте інший запит або додайте власне фото у вкладці «Завантажити з ПК»
+                    Спробуйте інший запит або додайте власне фото у вкладці «Завантажити з пристрою»
                   </p>
                 </div>
               ) : (
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
                   {filteredAssets.map((item) => {
                     const isMissing = !!missingIds[item.id];
-                    const assetUrl = `./assets/${item.file}`;
+                    const portableSrc = `./assets/${item.file}`;
+                    const assetUrl = resolvePublicUrl(portableSrc);
                     return (
                       <button
                         key={item.id}
@@ -326,7 +347,7 @@ export const AssetPickerModal: React.FC<AssetPickerModalProps> = ({
                           onSelectPhoto({
                             id: item.id,
                             source: 'builtin',
-                            src: assetUrl,
+                            src: portableSrc,
                             label: item.title,
                           });
                           onClose();
@@ -426,7 +447,7 @@ export const AssetPickerModal: React.FC<AssetPickerModalProps> = ({
                     <Sparkles className="h-7 w-7" />
                   </div>
                   <h3 className="text-base font-extrabold">
-                    Завантажте фото з комп&apos;ютера
+                    Завантажте фото з пристрою
                   </h3>
                   <p
                     className={`mt-1.5 max-w-sm text-xs ${
@@ -447,8 +468,8 @@ export const AssetPickerModal: React.FC<AssetPickerModalProps> = ({
                         : 'bg-[#03122E] text-[#F7FAFF]'
                     }`}
                   >
-                    <Upload className="h-4 w-4" />
-                    Обрати файл з ПК
+                    <Upload className="h-4 w-4 shrink-0" />
+                    Обрати файл з пристрою
                   </button>
 
                   <label

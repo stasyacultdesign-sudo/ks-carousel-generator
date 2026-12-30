@@ -1,4 +1,10 @@
-import { COLORS, getFormatSpec, resolveInnerSlideVisuals } from '../constants/brandbook';
+import {
+  COLORS,
+  GROUP72_ASSET_ID,
+  GROUP72_DEFAULT_COLORS,
+  getFormatSpec,
+  resolveInnerSlideVisuals,
+} from '../constants/brandbook';
 import type {
   CanvasFormatId,
   CoverPhoto,
@@ -15,10 +21,19 @@ import {
   loadFigmaTextures,
   loadImage,
   prepareBuiltinCutoutCanvas,
+  renderGroup72CompositeCanvas,
   type FigmaTextures,
   type Point,
 } from './imagePipeline';
 import { parseRichHtmlToParagraphs, type TextRun } from '../utils/richText';
+import {
+  HEADLINE_OUTLINE_FILL,
+  HEADLINE_OUTLINE_NUMBER_EXTRA_GAP_PX,
+  HEADLINE_OUTLINE_STROKE,
+  HEADLINE_OUTLINE_STROKE_OUTSIDE_PX,
+  computeCoverHeadlineLayout,
+  fillEnclosedOutlineHoles,
+} from '../utils/coverHeadline';
 
 export const PHOTO_BASE_BOX = 840;
 export const STICKER_BASE_FONT_SIZE = 180;
@@ -48,11 +63,12 @@ export const INNER_LAYOUT = {
   headingFontSize: 130, // Fixed Proba Pro Bold 130px all-small-caps
   headingLineHeightPx: 80, // Fixed 80px line height
   bodyFontSize: 50, // Fixed Proba Pro Regular/Bold 50px
-  bodyLineHeightPx: 50, // Fixed 50px line height (Figma exact baseline step)
+  bodyLineHeightPx: 50, // Fixed 50px line height (wrapped lines & Shift+Enter)
+  paragraphGapPx: 20, // Extra gap on Enter paragraph break (50px + 20px = 70px, same as list items)
   listNumberFontSize: 43, // Fixed Reggae One 43px (75:12696 "43/70 pt", 87:19612 ov 159)
   listBulletFontSize: 50, // Fixed Reggae One 50px (87:19608 ov 128)
   listTitleGap: 44,
-  listItemGap: 14,
+  listItemGap: 20, // 50px line height + 20px gap = 70px between list items (matches paragraphGapPx)
   listNumberIndent: 62,
   listBulletIndent: 42,
   blockHeadingGap: 40,
@@ -101,6 +117,44 @@ export async function getProcessedPhoto(
   fitScale: number;
   textures: FigmaTextures;
 }> {
+  const isGroup72 =
+    photo.id === GROUP72_ASSET_ID || Array.isArray(photo.group72Colors);
+
+  if (isGroup72) {
+    const textures = await loadFigmaTextures();
+    const g72Colors = photo.group72Colors ?? GROUP72_DEFAULT_COLORS;
+    const g72Key = `group72|${g72Colors.join(',')}|t:${textures.paperCutout ? 1 : 0}${textures.paperMultiply ? 1 : 0}${textures.photoOverlay ? 1 : 0}`;
+    let duotone = duotoneCanvasCache.get(g72Key);
+    if (!duotone) {
+      duotone = await renderGroup72CompositeCanvas(g72Colors, textures);
+      duotoneCanvasCache.set(g72Key, duotone);
+    }
+
+    const fitScale = (PHOTO_BASE_BOX * 1.18) / Math.max(duotone.width, duotone.height);
+    const effectiveScale = Math.max(0.15, fitScale * photo.scale);
+    // Group 72 defaults to seamless borderless arms unless user explicitly toggles cutout ON
+    const effectiveHasCutout = photo.withCutout ?? false;
+    let polygons: Point[][] = [];
+    if (effectiveHasCutout) {
+      const dilationLocal = Math.max(12, Math.min(95, 26 / effectiveScale));
+      const epsilonLocal = Math.max(10, Math.min(80, 22 / effectiveScale));
+      const polyKey = `group72|s:${Math.round(effectiveScale * 20)}|seed:${photo.cutoutSeed}`;
+      const cachedPolys = photoPolygonCache.get(polyKey);
+      if (cachedPolys) {
+        polygons = cachedPolys;
+      } else {
+        polygons = extractJaggedCutoutPolygons(duotone, {
+          dilationPx: dilationLocal,
+          baseEpsilonPx: epsilonLocal,
+          seed: photo.cutoutSeed,
+        });
+        photoPolygonCache.set(polyKey, polygons);
+      }
+    }
+
+    return { duotone, polygons, fitScale, textures };
+  }
+
   const [raw, textures] = await Promise.all([
     getRawPhotoCanvas(photo),
     loadFigmaTextures(),
@@ -125,8 +179,9 @@ export async function getProcessedPhoto(
     duotoneCanvasCache.set(duoKey, duotone);
   }
 
+  const effectiveHasCutout = photo.withCutout ?? theme.photoHasCutout;
   let polygons: Point[][] = [];
-  if (theme.photoHasCutout) {
+  if (effectiveHasCutout) {
     // Crisp ~26px canvas-equivalent outward paper margin + adaptive silhouette scissor cuts
     const dilationLocal = Math.max(12, Math.min(95, 26 / effectiveScale));
     const epsilonLocal = Math.max(10, Math.min(80, 22 / effectiveScale));
@@ -301,6 +356,8 @@ export function drawStickersOnCanvas(
       sctx.lineWidth = strokeOutsidePx * 2;
       sctx.strokeStyle = strokeColor;
       sctx.strokeText(sticker.text, bw / 2, bh / 2);
+      // Auto-fill enclosed interior gaps inside digits/letters (0, 8, #, %, &, №, etc.)
+      fillEnclosedOutlineHoles(strokeBuf, strokeColor);
 
       if (textures.paperCutout) {
         const texBuf = document.createElement('canvas');
@@ -338,6 +395,22 @@ export function wrapPlainText(
   const result: string[] = [];
   const rawLines = (text || '').split('\n');
 
+  const breakLongWord = (word: string): string[] => {
+    const chunks: string[] = [];
+    let chunk = '';
+    for (const ch of Array.from(word)) {
+      const test = chunk + ch;
+      if (chunk && ctx.measureText(test).width > maxWidth) {
+        chunks.push(chunk);
+        chunk = ch;
+      } else {
+        chunk = test;
+      }
+    }
+    if (chunk) chunks.push(chunk);
+    return chunks;
+  };
+
   for (const rawLine of rawLines) {
     if (rawLine.trim() === '') {
       result.push('');
@@ -346,6 +419,18 @@ export function wrapPlainText(
     const words = rawLine.split(/\s+/);
     let current = '';
     for (const word of words) {
+      if (ctx.measureText(word).width > maxWidth) {
+        if (current) {
+          result.push(current);
+          current = '';
+        }
+        const chunks = breakLongWord(word);
+        for (let i = 0; i < chunks.length - 1; i++) {
+          result.push(chunks[i]);
+        }
+        current = chunks[chunks.length - 1] ?? '';
+        continue;
+      }
       const candidate = current ? `${current} ${word}` : word;
       if (ctx.measureText(candidate).width <= maxWidth || !current) {
         current = candidate;
@@ -380,12 +465,40 @@ function wrapRichRuns(
     ctx.font = `${run.bold ? 700 : 400} ${fontSize}px "Proba Pro", system-ui, sans-serif`;
     for (const part of parts) {
       if (!part) continue;
-      tokens.push({
-        text: part,
-        bold: run.bold,
-        isSpace: /^\s+$/.test(part),
-        width: ctx.measureText(part).width,
-      });
+      const isSpace = /^\s+$/.test(part);
+      const partW = ctx.measureText(part).width;
+      if (!isSpace && partW > maxWidth) {
+        let chunk = '';
+        for (const ch of Array.from(part)) {
+          const test = chunk + ch;
+          if (chunk && ctx.measureText(test).width > maxWidth) {
+            tokens.push({
+              text: chunk,
+              bold: run.bold,
+              isSpace: false,
+              width: ctx.measureText(chunk).width,
+            });
+            chunk = ch;
+          } else {
+            chunk = test;
+          }
+        }
+        if (chunk) {
+          tokens.push({
+            text: chunk,
+            bold: run.bold,
+            isSpace: false,
+            width: ctx.measureText(chunk).width,
+          });
+        }
+      } else {
+        tokens.push({
+          text: part,
+          bold: run.bold,
+          isSpace,
+          width: partW,
+        });
+      }
     }
   }
 
@@ -441,20 +554,29 @@ function drawRichHtmlBlock(
     (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = '-0.05em';
   }
 
-  for (const para of paragraphs) {
-    const wrapped = wrapRichRuns(ctx, para, fontSize, maxWidth);
-    for (const line of wrapped) {
-      if (!dryRun && line.length > 0) {
-        let cursorX = x;
-        for (const tok of line) {
-          ctx.font = `${tok.bold ? 700 : 400} ${fontSize}px "Proba Pro", system-ui, sans-serif`;
-          ctx.fillText(tok.text, cursorX, y);
-          cursorX += tok.width;
-        }
-      }
-      y += lineStep;
+  paragraphs.forEach((para, pIdx) => {
+    if (pIdx > 0) {
+      y += INNER_LAYOUT.paragraphGapPx;
     }
-  }
+    for (const softLine of para.lines) {
+      if (softLine.length === 0) {
+        y += lineStep;
+        continue;
+      }
+      const wrapped = wrapRichRuns(ctx, softLine, fontSize, maxWidth);
+      for (const line of wrapped) {
+        if (!dryRun && line.length > 0) {
+          let cursorX = x;
+          for (const tok of line) {
+            ctx.font = `${tok.bold ? 700 : 400} ${fontSize}px "Proba Pro", system-ui, sans-serif`;
+            ctx.fillText(tok.text, cursorX, y);
+            cursorX += tok.width;
+          }
+        }
+        y += lineStep;
+      }
+    }
+  });
 
   ctx.restore();
   return y;
@@ -623,10 +745,14 @@ async function renderPhotosOnCanvas(
       ctx.save();
       ctx.translate(photo.x, photo.y);
       ctx.rotate((photo.rotation * Math.PI) / 180);
-      ctx.scale(totalScale, totalScale);
+      ctx.scale(
+        photo.flipX ? -totalScale : totalScale,
+        photo.flipY ? -totalScale : totalScale
+      );
       ctx.translate(-duotone.width / 2, -duotone.height / 2);
 
-      if (theme.photoHasCutout && polygons.length > 0) {
+      const effectiveHasCutout = photo.withCutout ?? theme.photoHasCutout;
+      if (effectiveHasCutout && polygons.length > 0) {
         drawTexturedPolygonList(
           ctx,
           polygons,
@@ -650,7 +776,7 @@ export async function renderSlideToCanvas(
   slideIndex: number,
   theme: ResolvedTheme,
   format: CanvasFormatId,
-  options: { includeText: boolean }
+  options: { includeText: boolean; includeCoverHeadline?: boolean }
 ): Promise<void> {
   const spec = getFormatSpec(format);
   if (canvas.width !== spec.width) canvas.width = spec.width;
@@ -662,7 +788,15 @@ export async function renderSlideToCanvas(
   const textures = await loadFigmaTextures();
 
   if (slide.type === 'cover') {
-    await renderCoverSlide(ctx, slide, theme, format, textures, options.includeText);
+    await renderCoverSlide(
+      ctx,
+      slide,
+      theme,
+      format,
+      textures,
+      options.includeText,
+      options.includeCoverHeadline ?? options.includeText
+    );
   } else {
     await renderInnerSlide(ctx, slide, slideIndex, theme, format, textures, options.includeText);
   }
@@ -674,7 +808,8 @@ async function renderCoverSlide(
   theme: ResolvedTheme,
   format: CanvasFormatId,
   textures: FigmaTextures,
-  includeText: boolean
+  includeText: boolean,
+  includeCoverHeadline: boolean
 ): Promise<void> {
   const spec = getFormatSpec(format);
 
@@ -697,46 +832,123 @@ async function renderCoverSlide(
     drawKsCoverArrow(ctx, theme.coverArrowColor, spec.arrowX, spec.arrowY);
   }
 
-  if (includeText) {
+  if (includeText || includeCoverHeadline) {
     const metaTop = format === '9:16' ? 210 : format === '1:1' ? 78 : 108;
+    const headlineLayout = computeCoverHeadlineLayout({
+      rawHeadline: slide.headline,
+      headlineSize: slide.headlineSize,
+      headlineLineHeightRatio: COVER_LAYOUT.headlineLineHeight,
+      safeWidth: spec.safeWidth,
+      safeRight: spec.safeRight,
+      showMetadata: slide.showMetadata,
+      metadata: slide.metadata,
+      metaFontSize: COVER_LAYOUT.metaFontSize,
+      rubric: theme.rubric,
+      headlineOutline: slide.headlineOutline,
+      ctx,
+    });
+
     ctx.save();
-    ctx.textAlign = 'right';
     ctx.textBaseline = 'top';
 
-    if (slide.showMetadata && slide.metadata.trim()) {
+    if (includeText && slide.showMetadata && slide.metadata.trim()) {
+      ctx.textAlign = 'right';
       ctx.font = `600 ${COVER_LAYOUT.metaFontSize}px "Proba Pro", system-ui, sans-serif`;
+      if ('letterSpacing' in ctx) {
+        (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = '0em';
+      }
       ctx.fillStyle = theme.coverMetaColor;
       ctx.fillText(slide.metadata.trim(), spec.safeRight, metaTop);
     }
 
-    let y: number = slide.showMetadata
-      ? metaTop + COVER_LAYOUT.metaLineHeight + COVER_LAYOUT.metaGapToHeadline
-      : metaTop;
+    const headlineStartY =
+      (slide.showMetadata
+        ? metaTop + COVER_LAYOUT.metaLineHeight + COVER_LAYOUT.metaGapToHeadline
+        : metaTop) + headlineLayout.extraTopOffsetPx;
 
-    const headlineSize = Math.max(
-      COVER_LAYOUT.headlineMinSize,
-      Math.min(COVER_LAYOUT.headlineMaxSize, slide.headlineSize)
-    );
-    ctx.font = `900 ${headlineSize}px "KyivType Sans", "Proba Pro", system-ui, sans-serif`;
-    if ('letterSpacing' in ctx) {
-      (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing =
-        `${COVER_LAYOUT.headlineLetterSpacingEm}em`;
+    if (includeCoverHeadline) {
+      const rightAnchor = headlineLayout.effectiveOutline
+        ? spec.safeRight - 8
+        : spec.safeRight;
+
+      const drawHeadlineRuns = (
+        targetCtx: CanvasRenderingContext2D,
+        mode: 'stroke' | 'fill',
+        offsetX: number,
+        offsetY: number
+      ) => {
+        targetCtx.textAlign = 'left';
+        targetCtx.textBaseline = 'top';
+        let lineY = headlineStartY + offsetY;
+
+        for (const line of headlineLayout.lines) {
+          let cursorX = rightAnchor - line.width + offsetX;
+          for (const run of line.runs) {
+            if (run.isStar) {
+              const starSize = Math.round(headlineLayout.headlineSize * 1.06);
+              targetCtx.font = `400 ${starSize}px "Reggae One Local", "Reggae One", cursive, sans-serif`;
+              if ('letterSpacing' in targetCtx) {
+                (
+                  targetCtx as CanvasRenderingContext2D & { letterSpacing: string }
+                ).letterSpacing = '-0.02em';
+              }
+            } else {
+              targetCtx.font = `900 ${headlineLayout.headlineSize}px "KyivType Sans", "Proba Pro", system-ui, sans-serif`;
+              if ('letterSpacing' in targetCtx) {
+                (
+                  targetCtx as CanvasRenderingContext2D & { letterSpacing: string }
+                ).letterSpacing = `${COVER_LAYOUT.headlineLetterSpacingEm}em`;
+              }
+            }
+
+            const drawY = run.isStar
+              ? lineY + headlineLayout.headlineSize * 0.04
+              : lineY;
+
+            if (mode === 'stroke') {
+              targetCtx.strokeStyle = HEADLINE_OUTLINE_STROKE;
+              targetCtx.lineWidth = HEADLINE_OUTLINE_STROKE_OUTSIDE_PX * 2;
+              targetCtx.lineJoin = 'miter';
+              targetCtx.miterLimit = 3;
+              targetCtx.strokeText(run.text, cursorX, drawY);
+            } else {
+              targetCtx.fillStyle = headlineLayout.effectiveOutline
+                ? HEADLINE_OUTLINE_FILL
+                : theme.coverTitleColor;
+              targetCtx.fillText(run.text, cursorX, drawY);
+            }
+            cursorX += run.width;
+          }
+          lineY += headlineLayout.headlineStep;
+        }
+      };
+
+      // Two-pass rendering with enclosed-hole auto-fill (fills gaps inside 0, 8, О, А, Д and between glyphs)
+      if (headlineLayout.effectiveOutline) {
+        const pad = 64;
+        const bufW = spec.width + pad * 2;
+        const bufH = Math.max(
+          160,
+          Math.ceil(headlineLayout.totalHeight) + pad * 2 + 60
+        );
+        const strokeBuf = document.createElement('canvas');
+        strokeBuf.width = bufW;
+        strokeBuf.height = bufH;
+        const sctx = strokeBuf.getContext('2d')!;
+        drawHeadlineRuns(sctx, 'stroke', pad, pad - headlineStartY);
+        fillEnclosedOutlineHoles(strokeBuf, HEADLINE_OUTLINE_STROKE);
+        ctx.drawImage(strokeBuf, -pad, headlineStartY - pad);
+      }
+      drawHeadlineRuns(ctx, 'fill', 0, 0);
     }
-    ctx.fillStyle = theme.coverTitleColor;
-    const headlineLines = wrapPlainText(
-      ctx,
-      slide.headline.toUpperCase(),
-      spec.safeWidth
-    );
-    const headlineStep = headlineSize * COVER_LAYOUT.headlineLineHeight;
 
-    for (const line of headlineLines) {
-      ctx.fillText(line, spec.safeRight, y);
-      y += headlineStep;
-    }
+    let y = headlineStartY + headlineLayout.totalHeight;
 
-    if (slide.showNumber && slide.numberText.trim()) {
-      y += COVER_LAYOUT.numberGap;
+    if (includeText && slide.showNumber && slide.numberText.trim()) {
+      y +=
+        COVER_LAYOUT.numberGap +
+        (headlineLayout.effectiveOutline ? HEADLINE_OUTLINE_NUMBER_EXTRA_GAP_PX : 0);
+      ctx.textAlign = 'right';
       ctx.font = `400 ${COVER_LAYOUT.numberFontSize}px "Reggae One Local", "Reggae One", cursive, sans-serif`;
       if ('letterSpacing' in ctx) {
         (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing =

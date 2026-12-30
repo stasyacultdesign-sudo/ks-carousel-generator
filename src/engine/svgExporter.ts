@@ -18,6 +18,14 @@ import {
 } from './canvasRenderer';
 import { drawImageCover, loadFigmaTextures } from './imagePipeline';
 import { parseRichHtmlToParagraphs, type TextRun } from '../utils/richText';
+import {
+  HEADLINE_OUTLINE_FILL,
+  HEADLINE_OUTLINE_NUMBER_EXTRA_GAP_PX,
+  HEADLINE_OUTLINE_STROKE,
+  HEADLINE_OUTLINE_STROKE_OUTSIDE_PX,
+  computeCoverHeadlineLayout,
+  fillEnclosedOutlineHoles,
+} from '../utils/coverHeadline';
 
 /**
  * Figma's SVG importer ignores CSS `font-variant-caps="all-small-caps"`,
@@ -107,12 +115,40 @@ function wrapRichLinesForSvg(
     ctx.font = `${run.bold ? 700 : 400} ${fontSize}px "Proba Pro", system-ui, sans-serif`;
     for (const part of parts) {
       if (!part) continue;
-      tokens.push({
-        text: part,
-        bold: run.bold,
-        isSpace: /^\s+$/.test(part),
-        width: ctx.measureText(part).width,
-      });
+      const isSpace = /^\s+$/.test(part);
+      const partW = ctx.measureText(part).width;
+      if (!isSpace && partW > maxWidth) {
+        let chunk = '';
+        for (const ch of Array.from(part)) {
+          const test = chunk + ch;
+          if (chunk && ctx.measureText(test).width > maxWidth) {
+            tokens.push({
+              text: chunk,
+              bold: run.bold,
+              isSpace: false,
+              width: ctx.measureText(chunk).width,
+            });
+            chunk = ch;
+          } else {
+            chunk = test;
+          }
+        }
+        if (chunk) {
+          tokens.push({
+            text: chunk,
+            bold: run.bold,
+            isSpace: false,
+            width: ctx.measureText(chunk).width,
+          });
+        }
+      } else {
+        tokens.push({
+          text: part,
+          bold: run.bold,
+          isSpace,
+          width: partW,
+        });
+      }
     }
   }
 
@@ -192,11 +228,14 @@ async function appendPhotoGroupsSvg(
     try {
       const { duotone, polygons, fitScale } = await getProcessedPhoto(photo, theme);
       const totalScale = fitScale * photo.scale;
+      const sx = (photo.flipX ? -totalScale : totalScale).toFixed(4);
+      const sy = (photo.flipY ? -totalScale : totalScale).toFixed(4);
       const photoDataUrl = duotone.toDataURL('image/png');
-      const transform = `translate(${photo.x} ${photo.y}) rotate(${photo.rotation}) scale(${totalScale.toFixed(4)}) translate(${(-duotone.width / 2).toFixed(2)} ${(-duotone.height / 2).toFixed(2)})`;
+      const transform = `translate(${photo.x} ${photo.y}) rotate(${photo.rotation}) scale(${sx} ${sy}) translate(${(-duotone.width / 2).toFixed(2)} ${(-duotone.height / 2).toFixed(2)})`;
 
+      const effectiveHasCutout = photo.withCutout ?? theme.photoHasCutout;
       const polyMarkup =
-        theme.photoHasCutout && polygons.length > 0
+        effectiveHasCutout && polygons.length > 0
           ? polygons
               .map((poly, idx) => {
                 const pts = poly
@@ -278,42 +317,120 @@ async function buildCoverSvgLayers(
     );
   }
 
-  let y = slide.showMetadata
-    ? metaTop + COVER_LAYOUT.metaLineHeight + COVER_LAYOUT.metaGapToHeadline
-    : metaTop;
-  const headlineSize = Math.max(
-    COVER_LAYOUT.headlineMinSize,
-    Math.min(COVER_LAYOUT.headlineMaxSize, slide.headlineSize)
-  );
-  const headlineLsPx = headlineSize * COVER_LAYOUT.headlineLetterSpacingEm;
+  const headlineLayout = computeCoverHeadlineLayout({
+    rawHeadline: slide.headline,
+    headlineSize: slide.headlineSize,
+    headlineLineHeightRatio: COVER_LAYOUT.headlineLineHeight,
+    safeWidth: spec.safeWidth,
+    safeRight: spec.safeRight,
+    showMetadata: slide.showMetadata,
+    metadata: slide.metadata,
+    metaFontSize: COVER_LAYOUT.metaFontSize,
+    rubric: theme.rubric,
+    headlineOutline: slide.headlineOutline,
+    ctx: mctx,
+  });
 
-  mctx.font = `900 ${headlineSize}px "KyivType Sans", "Proba Pro", sans-serif`;
-  if ('letterSpacing' in mctx) {
-    (mctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing =
-      `${headlineLsPx}px`;
+  let y =
+    (slide.showMetadata
+      ? metaTop + COVER_LAYOUT.metaLineHeight + COVER_LAYOUT.metaGapToHeadline
+      : metaTop) + headlineLayout.extraTopOffsetPx;
+  const headlineSize = headlineLayout.headlineSize;
+  const headlineLsPx = headlineSize * COVER_LAYOUT.headlineLetterSpacingEm;
+  const headlineStep = headlineLayout.headlineStep;
+  const headlineX = headlineLayout.effectiveOutline ? spec.safeRight - 8 : spec.safeRight;
+  const headlineFill = headlineLayout.effectiveOutline
+    ? HEADLINE_OUTLINE_FILL
+    : theme.coverTitleColor;
+  const headlineStrokeAttrs = headlineLayout.effectiveOutline
+    ? ` stroke="${HEADLINE_OUTLINE_STROKE}" stroke-width="${HEADLINE_OUTLINE_STROKE_OUTSIDE_PX * 2}" stroke-linejoin="miter" stroke-miterlimit="3" paint-order="stroke fill"`
+    : '';
+  const starSize = Math.round(headlineSize * 1.06);
+
+  const renderHeadlineLineInner = (runs: typeof headlineLayout.lines[number]['runs']) =>
+    runs
+      .map((run) =>
+        run.isStar
+          ? `<tspan font-family="Reggae One" font-weight="400" font-size="${starSize}" letter-spacing="-2">${xmlEscape(run.text)}</tspan>`
+          : xmlEscape(run.text)
+      )
+      .join('');
+
+  // Auto-fill enclosed interior gaps behind outlined headline for 1:1 Figma parity
+  if (headlineLayout.effectiveOutline) {
+    const pad = 64;
+    const strokeBuf = document.createElement('canvas');
+    strokeBuf.width = spec.width + pad * 2;
+    strokeBuf.height = Math.max(
+      160,
+      Math.ceil(headlineLayout.totalHeight) + pad * 2 + 60
+    );
+    const sctx = strokeBuf.getContext('2d')!;
+    sctx.textAlign = 'left';
+    sctx.textBaseline = 'top';
+    let lineY = pad;
+    for (const line of headlineLayout.lines) {
+      let cursorX = headlineX - line.width + pad;
+      for (const run of line.runs) {
+        if (run.isStar) {
+          sctx.font = `400 ${starSize}px "Reggae One Local", "Reggae One", cursive, sans-serif`;
+          if ('letterSpacing' in sctx) {
+            (sctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing =
+              '-0.02em';
+          }
+        } else {
+          sctx.font = `900 ${headlineSize}px "KyivType Sans", "Proba Pro", system-ui, sans-serif`;
+          if ('letterSpacing' in sctx) {
+            (sctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing =
+              `${COVER_LAYOUT.headlineLetterSpacingEm}em`;
+          }
+        }
+        sctx.strokeStyle = HEADLINE_OUTLINE_STROKE;
+        sctx.lineWidth = HEADLINE_OUTLINE_STROKE_OUTSIDE_PX * 2;
+        sctx.lineJoin = 'miter';
+        sctx.miterLimit = 3;
+        sctx.strokeText(
+          run.text,
+          cursorX,
+          run.isStar ? lineY + headlineSize * 0.04 : lineY
+        );
+        cursorX += run.width;
+      }
+      lineY += headlineStep;
+    }
+    const holePathD = fillEnclosedOutlineHoles(strokeBuf, HEADLINE_OUTLINE_STROKE, {
+      offsetX: -pad,
+      offsetY: Math.round(y - pad),
+    });
+    if (holePathD) {
+      textEls.push(
+        `<path id="Headline_Outline_Hole_Fills" d="${holePathD}" fill="${HEADLINE_OUTLINE_STROKE}" />`
+      );
+    }
   }
-  const headlineLines = wrapPlainText(mctx, slide.headline.toUpperCase(), spec.safeWidth);
-  const headlineStep = headlineSize * COVER_LAYOUT.headlineLineHeight;
-  if (headlineLines.length === 1) {
+
+  if (headlineLayout.lines.length === 1) {
     textEls.push(
-      `<text id="Headline" x="${spec.safeRight}" y="${(y + headlineSize * 0.84).toFixed(1)}" text-anchor="end" font-family="KyivType Sans" font-weight="900" font-size="${headlineSize}" letter-spacing="${headlineLsPx.toFixed(2)}" fill="${theme.coverTitleColor}">${xmlEscape(headlineLines[0])}</text>`
+      `<text id="Headline" x="${headlineX}" y="${(y + headlineSize * 0.84).toFixed(1)}" text-anchor="end" font-family="KyivType Sans" font-weight="900" font-size="${headlineSize}" letter-spacing="${headlineLsPx.toFixed(2)}" fill="${headlineFill}"${headlineStrokeAttrs}>${renderHeadlineLineInner(headlineLayout.lines[0].runs)}</text>`
     );
   } else {
-    const headlineTspans = headlineLines
+    const headlineTspans = headlineLayout.lines
       .map(
         (line, idx) =>
-          `<tspan x="${spec.safeRight}" y="${(y + headlineSize * 0.84 + idx * headlineStep).toFixed(1)}" font-family="KyivType Sans" font-weight="900">${xmlEscape(line)}</tspan>`
+          `<tspan x="${headlineX}" y="${(y + headlineSize * 0.84 + idx * headlineStep).toFixed(1)}" font-family="KyivType Sans" font-weight="900">${renderHeadlineLineInner(line.runs)}</tspan>`
       )
       .join('');
     textEls.push(
-      `<text id="Headline" text-anchor="end" font-family="KyivType Sans" font-weight="900" font-size="${headlineSize}" letter-spacing="${headlineLsPx.toFixed(2)}" fill="${theme.coverTitleColor}">${headlineTspans}</text>`
+      `<text id="Headline" text-anchor="end" font-family="KyivType Sans" font-weight="900" font-size="${headlineSize}" letter-spacing="${headlineLsPx.toFixed(2)}" fill="${headlineFill}"${headlineStrokeAttrs}>${headlineTspans}</text>`
     );
   }
 
-  y += headlineLines.length * headlineStep;
+  y += headlineLayout.totalHeight;
 
   if (slide.showNumber && slide.numberText.trim()) {
-    y += COVER_LAYOUT.numberGap;
+    y +=
+      COVER_LAYOUT.numberGap +
+      (headlineLayout.effectiveOutline ? HEADLINE_OUTLINE_NUMBER_EXTRA_GAP_PX : 0);
     const numLsPx = (COVER_LAYOUT.numberFontSize * COVER_LAYOUT.numberLetterSpacingEm).toFixed(2);
     textEls.push(
       `<text id="Number" x="${spec.safeRight}" y="${(y + COVER_LAYOUT.numberFontSize * 0.82).toFixed(1)}" text-anchor="end" font-family="Reggae One" font-weight="400" font-size="${COVER_LAYOUT.numberFontSize}" letter-spacing="${numLsPx}" fill="${theme.coverTitleColor}">${xmlEscape(slide.numberText.trim())}</text>`
@@ -394,30 +511,39 @@ async function buildInnerSvgLayers(
     const paragraphs = parseRichHtmlToParagraphs(html);
     const lineNodes: string[] = [];
 
-    for (const para of paragraphs) {
-      // Small 18px safety margin accounts for minor Chrome vs Figma HarfBuzz width differences
-      const wrapped = wrapRichLinesForSvg(
-        para,
-        bodySize,
-        bodyLsPx,
-        Math.max(200, maxWidth - 18)
-      );
-      for (const line of wrapped) {
-        if (line.length > 0) {
-          const tspans = line
-            .map((run) =>
-              run.bold
-                ? `<tspan font-weight="700">${xmlEscape(run.text)}</tspan>`
-                : xmlEscape(run.text)
-            )
-            .join('');
-          lineNodes.push(
-            `<text x="${x}" y="${(y + bodySize * 0.82).toFixed(1)}" font-family="Proba Pro" font-weight="400" font-size="${bodySize}" letter-spacing="${bodyLsPx.toFixed(2)}" fill="${visuals.textColor}">${tspans}</text>`
-          );
-        }
-        y += bodyStep;
+    paragraphs.forEach((para, pIdx) => {
+      if (pIdx > 0) {
+        y += INNER_LAYOUT.paragraphGapPx;
       }
-    }
+      for (const softLine of para.lines) {
+        if (softLine.length === 0) {
+          y += bodyStep;
+          continue;
+        }
+        // Small 18px safety margin accounts for minor Chrome vs Figma HarfBuzz width differences
+        const wrapped = wrapRichLinesForSvg(
+          softLine,
+          bodySize,
+          bodyLsPx,
+          Math.max(200, maxWidth - 18)
+        );
+        for (const line of wrapped) {
+          if (line.length > 0) {
+            const tspans = line
+              .map((run) =>
+                run.bold
+                  ? `<tspan font-weight="700">${xmlEscape(run.text)}</tspan>`
+                  : xmlEscape(run.text)
+              )
+              .join('');
+            lineNodes.push(
+              `<text x="${x}" y="${(y + bodySize * 0.82).toFixed(1)}" font-family="Proba Pro" font-weight="400" font-size="${bodySize}" letter-spacing="${bodyLsPx.toFixed(2)}" fill="${visuals.textColor}">${tspans}</text>`
+            );
+          }
+          y += bodyStep;
+        }
+      }
+    });
 
     contentEls.push(`<g id="${id}">\n      ${lineNodes.join('\n      ')}\n    </g>`);
   };

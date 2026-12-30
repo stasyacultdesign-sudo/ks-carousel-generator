@@ -104,8 +104,8 @@ function cleanPlainMarkdown(raw: string): string {
     .trim();
 }
 
-/** Convert markdown bold/italic (**bold**, ***bold***, *accent*) to sanitized <b> HTML */
-function markdownInlineToRichHtml(raw: string): string {
+/** Convert markdown bold/italic (**bold**, ***bold***, *accent*) to inline <b> HTML */
+function markdownInlineToInlineHtml(raw: string): string {
   const escaped = raw
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -113,7 +113,7 @@ function markdownInlineToRichHtml(raw: string): string {
 
   const unescapedMd = escaped.replace(/\\([\\`*_{}[\]()#+\-.!~>])/g, '$1');
 
-  const html = unescapedMd
+  return unescapedMd
     // ***bold italic*** -> <b>
     .replace(/\*\*\*(.+?)\*\*\*/g, '<b>$1</b>')
     // **bold** -> <b>
@@ -122,39 +122,51 @@ function markdownInlineToRichHtml(raw: string): string {
     .replace(/__(.+?)__/g, '<b>$1</b>')
     // *emphasis* (KS brandbook uses Bold for emphasis)
     .replace(/(^|[\s([«"„—–-])\*([^*\n]+?)\*(?=$|[\s.,;:!?)\]»"“—–-])/g, '$1<b>$2</b>');
-
-  return sanitizeRichHtml(html);
 }
 
-/** Join paragraph lines into rich HTML with clean double-<br> between paragraphs */
+/** Convert markdown bold/italic to sanitized rich HTML */
+function markdownInlineToRichHtml(raw: string): string {
+  return sanitizeRichHtml(markdownInlineToInlineHtml(raw));
+}
+
+/** Join paragraph lines into canonical <p> paragraphs (80px) with <br> soft breaks (50px) for bullet sub-lines */
 function paragraphsToRichHtml(lines: string[]): string {
-  const paragraphs: string[] = [];
-  let current: string[] = [];
+  const paragraphs: string[][] = [];
+  let currentPara: string[] = [];
 
   for (const line of lines) {
     const trimmed = line.trim();
     if (!trimmed) {
-      if (current.length > 0) {
-        paragraphs.push(current.join(' '));
-        current = [];
+      if (currentPara.length > 0) {
+        paragraphs.push(currentPara);
+        currentPara = [];
+      }
+    } else if (/^[-–—•▸▪*]\s+/.test(trimmed)) {
+      // Consecutive bullet lines stay inside the same paragraph as soft <br> breaks (50px)
+      currentPara.push(trimmed);
+    } else if (currentPara.length > 0) {
+      // Append prose continuation to the last line of the current paragraph
+      const prevIdx = currentPara.length - 1;
+      if (/^[-–—•▸▪*]\s+/.test(currentPara[prevIdx])) {
+        paragraphs.push(currentPara);
+        currentPara = [trimmed];
+      } else {
+        currentPara[prevIdx] = `${currentPara[prevIdx]} ${trimmed}`;
       }
     } else {
-      // Preserve intentional list-like bullets (▸, -, •) as separate lines inside a paragraph
-      if (/^[-–—•▸▪*]\s+/.test(trimmed) && current.length > 0) {
-        paragraphs.push(current.join(' '));
-        current = [trimmed];
-      } else if (/^[-–—•▸▪*]\s+/.test(trimmed)) {
-        paragraphs.push(trimmed);
-      } else {
-        current.push(trimmed);
-      }
+      currentPara.push(trimmed);
     }
   }
-  if (current.length > 0) {
-    paragraphs.push(current.join(' '));
+  if (currentPara.length > 0) {
+    paragraphs.push(currentPara);
   }
 
-  return paragraphs.map((p) => markdownInlineToRichHtml(p)).join('<br><br>');
+  return paragraphs
+    .map(
+      (softLines) =>
+        `<p>${softLines.map((l) => markdownInlineToInlineHtml(l)).join('<br>')}</p>`
+    )
+    .join('');
 }
 
 /** Parse structured or semi-structured Google Docs / Markdown text into carousel slides */
