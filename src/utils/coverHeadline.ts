@@ -1,4 +1,4 @@
-import { COLORS } from '../constants/brandbook';
+import { COLORS, contrastRatio, isLightHex } from '../constants/brandbook';
 import type { RubricId } from '../types';
 
 /** Official Figma Explainer outlined headline spec ("ЩО ТАКЕ БЮДЖЕТ?"):
@@ -38,6 +38,33 @@ export interface CoverHeadlineLayout {
 
 export function isCoverHeadlineOutlineAllowed(rubric: RubricId): boolean {
   return rubric === 'explainer' || rubric === 'freestyle';
+}
+
+/**
+ * Resolve fill & outside-stroke colors when Cover Headline outline is active:
+ *  - Explainer (rubric 3): strict Figma brandbook spec (#0A3D8F fill + #F7FAFF stroke)
+ *  - Freestyle (rubric 5): respects chosen title color + custom/white outline stroke,
+ *    with automatic contrast fallback if fill & stroke are nearly identical
+ */
+export function resolveCoverHeadlineOutlineColors(
+  rubric: RubricId,
+  titleColor: string,
+  outlineColor?: string
+): { fill: string; stroke: string } {
+  if (rubric !== 'freestyle') {
+    return {
+      fill: HEADLINE_OUTLINE_FILL,
+      stroke: HEADLINE_OUTLINE_STROKE,
+    };
+  }
+  const stroke = outlineColor || HEADLINE_OUTLINE_STROKE;
+  const fill =
+    contrastRatio(titleColor, stroke) < 1.35
+      ? isLightHex(stroke)
+        ? HEADLINE_OUTLINE_FILL
+        : COLORS.cutoutWhite
+      : titleColor;
+  return { fill, stroke };
 }
 
 /**

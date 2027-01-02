@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Image as ImageIcon, Loader2, Search, Sparkles, Upload, X } from 'lucide-react';
 import type { AssetManifest, AssetManifestItem, UiTheme } from '../types';
 import { removeUserPhotoBackground } from '../engine/imagePipeline';
+import { findKsLogoVariant } from '../constants/brandbook';
 import { resolvePublicUrl } from '../utils/publicUrl';
 
 interface AssetPickerModalProps {
@@ -338,6 +339,12 @@ export const AssetPickerModal: React.FC<AssetPickerModalProps> = ({
                     const isMissing = !!missingIds[item.id];
                     const portableSrc = `./assets/${item.file}`;
                     const assetUrl = resolvePublicUrl(portableSrc);
+                    const logoVariant = findKsLogoVariant({ id: item.id, src: portableSrc });
+                    const previewSurfaceCls = logoVariant
+                      ? logoVariant.previewBg === 'dark'
+                        ? 'bg-[#03122E]'
+                        : 'bg-[#F2F5FF]'
+                      : 'bg-checkerboard';
                     return (
                       <button
                         key={item.id}
@@ -362,7 +369,7 @@ export const AssetPickerModal: React.FC<AssetPickerModalProps> = ({
                             : 'bg-[#071A40] hover:-translate-y-0.5 hover:bg-[#0D2863]'
                         }`}
                       >
-                        <div className="bg-checkerboard relative flex aspect-square w-full items-center justify-center p-3">
+                        <div className={`${previewSurfaceCls} relative flex aspect-square w-full items-center justify-center p-3`}>
                           {isMissing ? (
                             <div className="px-2 text-center text-[11px] opacity-70">
                               Додайте файл

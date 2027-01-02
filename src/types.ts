@@ -93,12 +93,16 @@ export interface CoverSlide {
   showMetadata: boolean;
   headline: string;
   headlineSize: number;
-  /** Explainer / Freestyle optional white paper outline (#0A3D8F fill + 20px outside #F7FAFF stroke) */
+  /** Explainer / Freestyle optional paper outline (20px outside stroke) */
   headlineOutline?: boolean;
+  /** Optional Freestyle custom outline stroke color (defaults to #F7FAFF) */
+  headlineOutlineColor?: string;
   numberText: string;
   numberSize: number;
   showNumber: boolean;
   showArrow: boolean;
+  /** Direction of the cover arrow: 'right' (Instagram carousel ->) or 'down' (WhatsApp ↓ from Group 90.svg) */
+  arrowDirection?: 'right' | 'down';
   photos: CoverPhoto[];
   stickers: StickerItem[];
 }

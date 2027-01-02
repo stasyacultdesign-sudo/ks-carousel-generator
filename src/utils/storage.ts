@@ -126,9 +126,11 @@ export function normalizeProject(
         // Clamp cover headline to official brandbook range 100–125 pt
         headlineSize: Math.max(100, Math.min(125, c.headlineSize ?? 123)),
         headlineOutline: Boolean(c.headlineOutline),
+        headlineOutlineColor: c.headlineOutlineColor || COLORS.cutoutWhite,
         // Fixed brandbook cover number size (146 pt)
         numberSize: 146,
         numberText: safeNumberText,
+        arrowDirection: c.arrowDirection === 'down' ? 'down' : 'right',
         photos,
         stickers: (c.stickers ?? []).map((st) => ({
           ...st,

@@ -359,6 +359,103 @@ export const COLOR_HARMONY_PRESETS: ColorHarmonyPreset[] = [
   { id: 'ks-night-terra-gold', category: 'ks-navy', name: 'КС Ніч · Теракота · Золото', harmonyBadge: 'КС #03122E', base: '#03122E', secondary: '#DE5E3D', accent: '#F5B012', photoHighlight: '#DE5E3D', innerAccent: '#052159', photoCutout: true },
 ];
 
+/** Official 5 KS NaUKMA Brandbook Logo Variants (Frames 47, 48, 49, 50, 52) */
+export interface KsLogoVariant {
+  id: string;
+  file: string;
+  src: string;
+  title: string;
+  shortLabel: string;
+  previewBg: 'light' | 'dark';
+  hasBuiltinCutout?: boolean;
+}
+
+export const KS_LOGO_VARIANTS: KsLogoVariant[] = [
+  {
+    id: 'ks_logo_light',
+    file: 'logos/ks-logo-light.svg',
+    src: './assets/logos/ks-logo-light.svg',
+    title: 'Логотип КС · Кольоровий (темна К)',
+    shortLabel: 'Темна К',
+    previewBg: 'light',
+  },
+  {
+    id: 'ks_logo_dark',
+    file: 'logos/ks-logo-dark.svg',
+    src: './assets/logos/ks-logo-dark.svg',
+    title: 'Логотип КС · Кольоровий (біла К)',
+    shortLabel: 'Біла К',
+    previewBg: 'dark',
+  },
+  {
+    id: 'ks_logo_cutout',
+    file: 'logos/ks-logo-cutout.svg',
+    src: './assets/logos/ks-logo-cutout.svg',
+    title: 'Логотип КС · З білою висічкою',
+    shortLabel: 'З висічкою',
+    previewBg: 'dark',
+    hasBuiltinCutout: true,
+  },
+  {
+    id: 'ks_logo_mono_dark',
+    file: 'logos/ks-logo-mono-dark.svg',
+    src: './assets/logos/ks-logo-mono-dark.svg',
+    title: 'Логотип КС · Темно-синій монохром',
+    shortLabel: 'Синій моно',
+    previewBg: 'light',
+  },
+  {
+    id: 'ks_logo_mono_light',
+    file: 'logos/ks-logo-mono-light.svg',
+    src: './assets/logos/ks-logo-mono-light.svg',
+    title: 'Логотип КС · Білий монохром',
+    shortLabel: 'Білий моно',
+    previewBg: 'dark',
+  },
+];
+
+/** Exact Figma Frame 49 jagged paper cutout polygon vertices (in viewBox 104 113 494 426) */
+export const KS_LOGO_CUTOUT_VIEWBOX = { x: 104, y: 113, w: 494, h: 426 } as const;
+export const KS_LOGO_CUTOUT_POLYGON: Array<{ x: number; y: number }> = [
+  { x: 224.5, y: 123.5 },
+  { x: 107.5, y: 135 },
+  { x: 107.5, y: 535 },
+  { x: 204, y: 530 },
+  { x: 237.5, y: 455 },
+  { x: 313, y: 523.5 },
+  { x: 512.5, y: 519 },
+  { x: 594, y: 455 },
+  { x: 498, y: 329 },
+  { x: 536, y: 301 },
+  { x: 594, y: 191 },
+  { x: 512.5, y: 135 },
+  { x: 290.5, y: 116.5 },
+  { x: 218, y: 206 },
+];
+
+export function findKsLogoVariant(
+  photo: { id?: string; src?: string } | null | undefined
+): KsLogoVariant | undefined {
+  if (!photo) return undefined;
+  if (photo.id) {
+    const byId = KS_LOGO_VARIANTS.find((v) => v.id === photo.id);
+    if (byId) return byId;
+  }
+  if (photo.src) {
+    const normalized = photo.src.toLowerCase();
+    return KS_LOGO_VARIANTS.find((v) => normalized.endsWith(v.file.toLowerCase()));
+  }
+  return undefined;
+}
+
+export function isKsLogoAsset(
+  photo: { id?: string; src?: string } | null | undefined
+): boolean {
+  if (!photo) return false;
+  if (findKsLogoVariant(photo)) return true;
+  return Boolean(photo.src && /(?:^|\/)ks-logo-[a-z-]+\.svg$/i.test(photo.src));
+}
+
 /** Special multi-color voting collage exception (Group 72.svg) with 5 editable layer colors */
 export const GROUP72_ASSET_ID = '69_voting_group72';
 

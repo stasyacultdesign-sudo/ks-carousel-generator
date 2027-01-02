@@ -10,10 +10,12 @@ import {
   createDefaultProject,
   createId,
   getFormatSpec,
+  isKsLogoAsset,
   isLightHex,
   resolveInnerSlideVisuals,
   resolveTheme,
   type ColorHarmonyPreset,
+  type KsLogoVariant,
 } from './constants/brandbook';
 import { clearRenderCaches } from './engine/canvasRenderer';
 import {
@@ -618,55 +620,69 @@ export default function App() {
       const focusUid = isReplace ? assetPickerState.replaceUid! : newUid;
 
       const isGroup72Pick = picked.id === GROUP72_ASSET_ID;
+      const isKsLogoPick = isKsLogoAsset(picked);
       const applyToPhotos = (prevPhotos: CoverPhoto[]): CoverPhoto[] => {
         if (isReplace) {
           const targetUid = assetPickerState.replaceUid!;
           const found = prevPhotos.some((p) => p.uid === targetUid);
           if (found) {
-            return prevPhotos.map((p) =>
-              p.uid === targetUid
-                ? {
-                    ...p,
-                    id: picked.id,
-                    source: picked.source,
-                    src: picked.src,
-                    label: picked.label,
-                    cutoutSeed: p.cutoutSeed + 1,
-                    ...(isGroup72Pick
-                      ? {
-                          x: Math.round(spec.width / 2),
-                          y: spec.height - 320,
-                          scale: 1.04,
-                          rotation: 0,
-                          withCutout: false,
-                          group72Colors: [...GROUP72_DEFAULT_COLORS] as [
-                            string,
-                            string,
-                            string,
-                            string,
-                            string,
-                          ],
-                        }
-                      : {
-                          group72Colors: undefined,
-                          withCutout:
-                            activeSlide.type === 'cover' ? undefined : p.withCutout,
-                        }),
-                  }
-                : p
-            );
+            return prevPhotos.map((p) => {
+              if (p.uid !== targetUid) return p;
+              const wasKsLogo = isKsLogoAsset(p);
+              return {
+                ...p,
+                id: picked.id,
+                source: picked.source,
+                src: picked.src,
+                label: picked.label,
+                cutoutSeed: p.cutoutSeed + 1,
+                ...(isGroup72Pick
+                  ? {
+                      x: Math.round(spec.width / 2),
+                      y: spec.height - 320,
+                      scale: 1.04,
+                      rotation: 0,
+                      withCutout: false,
+                      group72Colors: [...GROUP72_DEFAULT_COLORS] as [
+                        string,
+                        string,
+                        string,
+                        string,
+                        string,
+                      ],
+                    }
+                  : isKsLogoPick
+                  ? {
+                      group72Colors: undefined,
+                      withCutout: false,
+                      ...(wasKsLogo ? {} : { scale: 0.44, rotation: 0 }),
+                    }
+                  : {
+                      group72Colors: undefined,
+                      withCutout:
+                        activeSlide.type === 'cover' ? undefined : p.withCutout,
+                    }),
+              };
+            });
           }
         }
-        // Add new photo with smart default placement for Cover vs Inner slides
+        // Add new photo / KS logo with smart default placement for Cover vs Inner slides
         const count = prevPhotos.length;
+        const logoCount = prevPhotos.filter((p) => isKsLogoAsset(p)).length;
         const isInner = activeSlide.type === 'inner';
         const baseX = isGroup72Pick
           ? Math.round(spec.width / 2)
+          : isKsLogoPick
+          ? isInner
+            ? spec.safeRight - 155
+            : spec.safeLeft + 175
           : isInner
           ? spec.width - 250
           : spec.defaultPhotoX;
         const baseY = isGroup72Pick
           ? spec.height - 320
+          : isKsLogoPick
+          ? spec.height - (project.config.format === '1:1' ? 195 : 235)
           : isInner
           ? spec.height - 320
           : spec.defaultPhotoY;
@@ -674,24 +690,33 @@ export default function App() {
           ? isInner
             ? 0.88
             : 1.04
+          : isKsLogoPick
+          ? 0.44
           : isInner
           ? 0.64
           : spec.defaultPhotoScale;
-        const offsetX =
-          isGroup72Pick || count === 0
-            ? 0
-            : count % 2 === 1
-            ? isInner
-              ? -240
-              : 260
-            : -140;
-        const offsetY =
-          isGroup72Pick || count === 0 ? 0 : count % 2 === 1 ? -110 : 70;
-        const innerDefaultCutout = isGroup72Pick
-          ? false
-          : activeSlide.type === 'inner'
-          ? resolveInnerSlideVisuals(activeSlide, theme).isDarkBg
-          : undefined;
+        const offsetX = isKsLogoPick
+          ? logoCount * 64
+          : isGroup72Pick || count === 0
+          ? 0
+          : count % 2 === 1
+          ? isInner
+            ? -240
+            : 260
+          : -140;
+        const offsetY = isKsLogoPick
+          ? -logoCount * 42
+          : isGroup72Pick || count === 0
+          ? 0
+          : count % 2 === 1
+          ? -110
+          : 70;
+        const innerDefaultCutout =
+          isGroup72Pick || isKsLogoPick
+            ? false
+            : activeSlide.type === 'inner'
+            ? resolveInnerSlideVisuals(activeSlide, theme).isDarkBg
+            : undefined;
         const newPhoto: CoverPhoto = {
           uid: newUid,
           id: picked.id,
@@ -699,12 +724,19 @@ export default function App() {
           src: picked.src,
           label: picked.label,
           x: Math.min(spec.width - 140, Math.max(140, baseX + offsetX)),
-          y: Math.min(spec.height - 160, Math.max(220, baseY + offsetY)),
+          y: Math.min(spec.height - 140, Math.max(180, baseY + offsetY)),
           scale:
-            isGroup72Pick || count === 0
+            isGroup72Pick || isKsLogoPick || count === 0
               ? baseScale
               : Number((baseScale * 0.78).toFixed(2)),
-          rotation: isGroup72Pick ? 0 : count === 0 ? -8 : count % 2 === 1 ? 9 : -14,
+          rotation:
+            isGroup72Pick || isKsLogoPick
+              ? 0
+              : count === 0
+              ? -8
+              : count % 2 === 1
+              ? 9
+              : -14,
           cutoutSeed: count + 1,
           whiteReplaceColor: COLORS.cutoutWhite,
           withCutout: innerDefaultCutout,
@@ -745,6 +777,47 @@ export default function App() {
       project.config.format,
       theme,
     ]
+  );
+
+  const handleQuickAddLogo = useCallback(
+    (variant: KsLogoVariant) => {
+      const spec = getFormatSpec(project.config.format);
+      const newUid = createId('photo');
+      const isInner = activeSlide.type === 'inner';
+
+      const appendLogo = (prevPhotos: CoverPhoto[]): CoverPhoto[] => {
+        const logoCount = prevPhotos.filter((p) => isKsLogoAsset(p)).length;
+        const baseX = isInner ? spec.safeRight - 155 : spec.safeLeft + 175;
+        const baseY = spec.height - (project.config.format === '1:1' ? 195 : 235);
+        const newLogo: CoverPhoto = {
+          uid: newUid,
+          id: variant.id,
+          source: 'builtin',
+          src: variant.src,
+          label: variant.title,
+          x: Math.min(spec.width - 140, Math.max(140, baseX + logoCount * 64)),
+          y: Math.min(spec.height - 140, Math.max(180, baseY - logoCount * 42)),
+          scale: 0.44,
+          rotation: 0,
+          cutoutSeed: prevPhotos.length + 1,
+          whiteReplaceColor: COLORS.cutoutWhite,
+          withCutout: false,
+        };
+        return [...prevPhotos, newLogo];
+      };
+
+      if (activeSlide.type === 'cover') {
+        handleUpdateCover((prev) => ({ ...prev, photos: appendLogo(prev.photos) }));
+      } else {
+        handleUpdateInner((prev) => ({
+          ...prev,
+          photos: appendLogo(prev.photos ?? []),
+        }));
+      }
+      setSelectedStickerId(null);
+      setSelectedPhotoUid(newUid);
+    },
+    [activeSlide, handleUpdateCover, handleUpdateInner, project.config.format]
   );
 
   const handleExportPng = useCallback(async () => {
@@ -868,7 +941,11 @@ export default function App() {
             ...s,
             headlineOutline: false,
             photos: s.photos.map((p, idx) => {
-              if (p.id === GROUP72_ASSET_ID || Array.isArray(p.group72Colors)) {
+              if (
+                p.id === GROUP72_ASSET_ID ||
+                Array.isArray(p.group72Colors) ||
+                isKsLogoAsset(p)
+              ) {
                 return p;
               }
               return {
@@ -891,7 +968,9 @@ export default function App() {
           bgColor: null,
           customAccentColor: innerHeadingColor,
           photos: (s.photos ?? []).map((p) =>
-            p.id === GROUP72_ASSET_ID || Array.isArray(p.group72Colors)
+            p.id === GROUP72_ASSET_ID ||
+            Array.isArray(p.group72Colors) ||
+            isKsLogoAsset(p)
               ? p
               : {
                   ...p,
@@ -940,6 +1019,7 @@ export default function App() {
     onSelectPhoto: setSelectedPhotoUid,
     onSelectSticker: setSelectedStickerId,
     onOpenAssetPicker: handleOpenAssetPicker,
+    onQuickAddLogo: handleQuickAddLogo,
     onSelectSlide: handleSelectSlide,
     onAddSlide: handleAddSlide,
     onDuplicateSlide: handleDuplicateSlide,
@@ -1019,6 +1099,7 @@ export default function App() {
         onUpdateCover={handleUpdateCover}
         onUpdateInner={handleUpdateInner}
         onOpenAssetPicker={handleOpenAssetPicker}
+        onQuickAddLogo={handleQuickAddLogo}
         onOpenTextImport={() => setTextImportOpen(true)}
         onSelectSlide={handleSelectSlide}
         onPrevSlide={handlePrevSlide}

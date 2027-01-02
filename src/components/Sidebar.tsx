@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  Award,
   Check,
   Copy,
   Download,
@@ -35,18 +36,21 @@ import {
   GROUP72_DEFAULT_COLORS,
   GROUP72_LAYER_LABELS,
   GROUP72_QUICK_SWATCHES,
+  KS_LOGO_VARIANTS,
   RUBRIC_PRESETS,
   STICKER_COLORS,
   STICKER_SYMBOLS,
   WHITE_REPLACE_SWATCHES,
   createId,
   findFamilyByHex,
+  findKsLogoVariant,
   getFacultyShadeHex,
   getFormatSpec,
   isBrandbookHex,
   isDarkPhotoColorHex,
   isLightHex,
   resolveInnerSlideVisuals,
+  type KsLogoVariant,
 } from '../constants/brandbook';
 import { ExtendedColorModal } from './ExtendedColorModal';
 import { resolvePublicUrl } from '../utils/publicUrl';
@@ -93,6 +97,7 @@ interface SidebarProps {
   onSelectPhoto: (uid: string | null) => void;
   onSelectSticker: (id: string | null) => void;
   onOpenAssetPicker: (mode: 'add' | 'replace', replaceUid?: string) => void;
+  onQuickAddLogo: (variant: KsLogoVariant) => void;
   onSelectSlide: (index: number) => void;
   onAddSlide: () => void;
   onDuplicateSlide: (index: number) => void;
@@ -471,6 +476,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectPhoto,
   onSelectSticker,
   onOpenAssetPicker,
+  onQuickAddLogo,
   onSelectSlide,
   onAddSlide,
   onDuplicateSlide,
@@ -486,6 +492,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [confirmClear, setConfirmClear] = useState(false);
   const [customStickerText, setCustomStickerText] = useState('');
   const [photoColorModalOpen, setPhotoColorModalOpen] = useState(false);
+  const [headlineOutlineModalOpen, setHeadlineOutlineModalOpen] = useState(false);
   const [group72ModalLayerIdx, setGroup72ModalLayerIdx] = useState<number | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
 
@@ -912,8 +919,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
       activePhoto &&
         (activePhoto.id === GROUP72_ASSET_ID || Array.isArray(activePhoto.group72Colors))
     );
+    const activeLogoVariant = findKsLogoVariant(activePhoto);
+    const isKsLogoPhoto = Boolean(activeLogoVariant);
+    const isBuiltinCutoutLogo = Boolean(activeLogoVariant?.hasBuiltinCutout);
     const effectiveHasCutout = activePhoto
-      ? activePhoto.withCutout ?? (isGroup72Photo ? false : defaultHasCutout)
+      ? isBuiltinCutoutLogo
+        ? false
+        : activePhoto.withCutout ?? (isGroup72Photo || isKsLogoPhoto ? false : defaultHasCutout)
       : defaultHasCutout;
 
     return (
@@ -983,8 +995,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
           </div>
 
-          {/* Per-photo cutout outline toggle (enabled on ALL inner slides, Freestyle & Group 72!) */}
-          {(allowCutoutToggle || isGroup72Photo) && (
+          {/* Per-photo cutout outline toggle (enabled on ALL inner slides, Freestyle, Group 72 & non-cutout KS Logos!) */}
+          {(allowCutoutToggle || isGroup72Photo || isKsLogoPhoto) && !isBuiltinCutoutLogo && (
             <div className="space-y-1.5">
               <span className={`block text-[11px] font-semibold ${secondaryText}`}>
                 Біла висічка (обводка)
@@ -1016,8 +1028,65 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
           )}
 
-          {/* Special 5-layer color customizer for Group 72 voting collage OR standard photo highlight swatches */}
-          {isGroup72Photo ? (
+          {/* Special 5-variant KS Logo switcher OR 5-layer Group 72 color customizer OR standard photo highlight swatches */}
+          {isKsLogoPhoto ? (
+            <div className={`space-y-2 rounded-xl p-2.5 ${innerPillBg}`}>
+              <div className="flex items-center justify-between gap-2">
+                <span className={`text-[11px] font-extrabold ${primaryText}`}>
+                  Варіант логотипа КС (5)
+                </span>
+                {isBuiltinCutoutLogo && (
+                  <span className="rounded-full bg-[#F5B012]/20 px-2 py-0.5 text-[9px] font-bold text-[#F5B012]">
+                    Фірмова висічка
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-5 gap-1.5">
+                {KS_LOGO_VARIANTS.map((variant) => {
+                  const isSel = activeLogoVariant?.id === variant.id;
+                  return (
+                    <button
+                      key={variant.id}
+                      type="button"
+                      title={variant.title}
+                      aria-label={variant.title}
+                      onClick={() =>
+                        updateActivePhoto({
+                          id: variant.id,
+                          src: variant.src,
+                          label: variant.title,
+                          withCutout: variant.hasBuiltinCutout
+                            ? false
+                            : activePhoto.withCutout,
+                        })
+                      }
+                      className={`flex cursor-pointer flex-col items-center gap-1 rounded-xl p-1 transition ${
+                        isSel
+                          ? 'ring-2 ring-[#F5B012] bg-[#F5B012]/10'
+                          : 'opacity-85 hover:opacity-100 hover:ring-1 hover:ring-[#0075B2]'
+                      }`}
+                    >
+                      <span
+                        className={`flex h-9 w-full items-center justify-center rounded-lg p-1 shadow-sm ring-1 ring-black/10 ${
+                          variant.previewBg === 'dark' ? 'bg-[#03122E]' : 'bg-[#F2F5FF]'
+                        }`}
+                      >
+                        <img
+                          src={resolvePublicUrl(variant.src)}
+                          alt={variant.shortLabel}
+                          className="max-h-full max-w-full object-contain"
+                          draggable={false}
+                        />
+                      </span>
+                      <span className={`w-full truncate text-center text-[9px] font-bold ${secondaryText}`}>
+                        {variant.shortLabel}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : isGroup72Photo ? (
             (() => {
               const g72Colors: [string, string, string, string, string] =
                 activePhoto.group72Colors && activePhoto.group72Colors.length === 5
@@ -1347,6 +1416,46 @@ export const Sidebar: React.FC<SidebarProps> = ({
           Додайте фото з паку КС або завантажте своє — можна розмістити кілька фото на одному слайді.
         </p>
       )}
+      {/* Quick-add KS Logo (all 5 brandbook variants) */}
+      <div className={`space-y-2 rounded-xl p-2.5 ${innerPillBg}`}>
+        <div className="flex items-center justify-between gap-2">
+          <span className={`flex items-center gap-1.5 text-[11px] font-bold ${primaryText}`}>
+            <Award className="h-3.5 w-3.5 text-[#0075B2]" />
+            Додати логотип КС (5)
+          </span>
+          <span className={`text-[9px] font-semibold ${secondaryText}`}>
+            Вектор у Figma
+          </span>
+        </div>
+        <div className="grid grid-cols-5 gap-1.5">
+          {KS_LOGO_VARIANTS.map((variant) => (
+            <button
+              key={variant.id}
+              type="button"
+              onClick={() => onQuickAddLogo(variant)}
+              title={`Додати: ${variant.title}`}
+              aria-label={`Додати ${variant.title}`}
+              className="group flex cursor-pointer flex-col items-center gap-1 rounded-xl p-1 transition hover:scale-105 hover:ring-2 hover:ring-[#F5B012]"
+            >
+              <span
+                className={`flex h-9 w-full items-center justify-center rounded-lg p-1 shadow-sm ring-1 ring-black/10 ${
+                  variant.previewBg === 'dark' ? 'bg-[#03122E]' : 'bg-[#F2F5FF]'
+                }`}
+              >
+                <img
+                  src={resolvePublicUrl(variant.src)}
+                  alt={variant.shortLabel}
+                  className="max-h-full max-w-full object-contain"
+                  draggable={false}
+                />
+              </span>
+              <span className={`w-full truncate text-center text-[9px] font-bold ${secondaryText} group-hover:opacity-100`}>
+                {variant.shortLabel}
+              </span>
+            </button>
+          ))}
+        </div>
+      </div>
     </div>
     );
   };
@@ -1776,6 +1885,110 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     onSelectHex={(hex) => onUpdateConfig({ freestyleTitleColor: hex })}
                   />
 
+                  {/* Freestyle Cover Headline Outline Control (prominent right beside title color) */}
+                  <div className={`space-y-2.5 rounded-2xl p-3.5 ${cardBg}`}>
+                    <label
+                      className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl px-3 py-2 text-[11px] font-bold transition ${
+                        activeSlide.headlineOutline
+                          ? 'bg-[#0A3D8F] text-[#F7FAFF] shadow-sm ring-2 ring-[#F7FAFF]/60'
+                          : inactiveBtnCls
+                      }`}
+                    >
+                      <span className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(activeSlide.headlineOutline)}
+                          onChange={(e) =>
+                            onUpdateCover((prev) => ({
+                              ...prev,
+                              headlineOutline: e.target.checked,
+                            }))
+                          }
+                          className="rounded accent-[#F5B012]"
+                        />
+                        Обводка заголовка
+                      </span>
+                      <span
+                        className={`text-[10px] font-mono ${
+                          activeSlide.headlineOutline ? 'text-[#DEE8FF]' : secondaryText
+                        }`}
+                      >
+                        {(activeSlide.headlineOutlineColor || COLORS.cutoutWhite).toUpperCase()}
+                      </span>
+                    </label>
+
+                    {activeSlide.headlineOutline && (
+                      <div className="space-y-1.5">
+                        <div className={`text-[10px] font-semibold ${secondaryText}`}>
+                          Колір обводки заголовка
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {[
+                            { hex: '#F7FAFF', name: 'Біла паперова (стандарт)' },
+                            { hex: '#03122E', name: 'Глибокий синій КС' },
+                            { hex: '#8D0517', name: 'Бордова ФПвН' },
+                            { hex: '#FAF0D9', name: 'Кремова ФСНСТ' },
+                            { hex: '#D7EFF4', name: 'Світло-бірюзова ФМВВ' },
+                            { hex: '#F5B012', name: 'Золота ФСНСТ' },
+                          ].map((col) => {
+                            const curOutline =
+                              activeSlide.headlineOutlineColor || COLORS.cutoutWhite;
+                            const isSel =
+                              curOutline.toLowerCase() === col.hex.toLowerCase();
+                            return (
+                              <button
+                                key={col.hex}
+                                type="button"
+                                title={`${col.name} (${col.hex})`}
+                                aria-label={`Колір обводки заголовка: ${col.name}`}
+                                onClick={() =>
+                                  onUpdateCover((prev) => ({
+                                    ...prev,
+                                    headlineOutlineColor: col.hex,
+                                  }))
+                                }
+                                className={`h-5 w-5 cursor-pointer rounded-full shadow-sm transition ${
+                                  isSel
+                                    ? 'scale-115 ring-2 ring-[#F5B012] ring-offset-1'
+                                    : 'opacity-85 hover:scale-110 hover:opacity-100'
+                                }`}
+                                style={{
+                                  backgroundColor: col.hex,
+                                  boxShadow: isLight
+                                    ? 'inset 0 0 0 1px rgba(6,33,89,0.18)'
+                                    : undefined,
+                                }}
+                              />
+                            );
+                          })}
+                          <button
+                            type="button"
+                            onClick={() => setHeadlineOutlineModalOpen(true)}
+                            title="Усі кольори брендбуку або свій колір для обводки заголовка"
+                            aria-label="Додаткові кольори обводки заголовка"
+                            className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-full shadow-sm transition opacity-90 hover:scale-110 hover:opacity-100"
+                            style={{ background: RAINBOW_WHEEL_BG }}
+                          />
+                        </div>
+                        <ExtendedColorModal
+                          isOpen={headlineOutlineModalOpen}
+                          title="Колір обводки заголовка"
+                          selectedHex={
+                            activeSlide.headlineOutlineColor || COLORS.cutoutWhite
+                          }
+                          uiTheme={uiTheme}
+                          onSelectHex={(hex) =>
+                            onUpdateCover((prev) => ({
+                              ...prev,
+                              headlineOutlineColor: hex,
+                            }))
+                          }
+                          onClose={() => setHeadlineOutlineModalOpen(false)}
+                        />
+                      </div>
+                    )}
+                  </div>
+
                   <div className={`space-y-2.5 rounded-2xl p-3.5 ${cardBg}`}>
                     <span className={`block text-xs font-bold ${primaryText}`}>
                       Стиль фото (Фрістайл)
@@ -1880,14 +2093,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         }
                         className="rounded accent-[#F5B012]"
                       />
-                      Заголовок з білою обводкою
+                      {project.config.rubric === 'freestyle'
+                        ? 'Обводка заголовка'
+                        : 'Заголовок з білою обводкою'}
                     </span>
                     <span
                       className={`text-[10px] font-mono ${
                         activeSlide.headlineOutline ? 'text-[#DEE8FF]' : secondaryText
                       }`}
                     >
-                      #F7FAFF
+                      {project.config.rubric === 'freestyle'
+                        ? (activeSlide.headlineOutlineColor || COLORS.cutoutWhite).toUpperCase()
+                        : '#F7FAFF'}
                     </span>
                   </label>
                 )}
@@ -1932,20 +2149,68 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     />
                     Номер (№)
                   </label>
-                  <label className="flex cursor-pointer items-center gap-1.5">
-                    <input
-                      type="checkbox"
-                      checked={activeSlide.showArrow}
-                      onChange={(e) =>
+                </div>
+
+                {/* Cover Arrow Selector: Right (-> Instagram), Down (↓ WhatsApp, Group 90.svg), or Off */}
+                <div className="space-y-1.5">
+                  <span className={`block text-[11px] font-semibold ${secondaryText}`}>
+                    Стрілка на обкладинці
+                  </span>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
                         onUpdateCover((prev) => ({
                           ...prev,
-                          showArrow: e.target.checked,
+                          showArrow: true,
+                          arrowDirection: 'right',
                         }))
                       }
-                      className="rounded accent-[#ED6B40]"
-                    />
-                    Стрілка -&gt;
-                  </label>
+                      title="Стрілка вправо -> (для Instagram-каруселі)"
+                      className={`cursor-pointer rounded-xl px-2 py-1.5 text-[11px] font-bold transition ${
+                        activeSlide.showArrow && (activeSlide.arrowDirection ?? 'right') === 'right'
+                          ? 'bg-[#ED6B40] text-[#F7FAFF] shadow-sm'
+                          : inactiveBtnCls
+                      }`}
+                    >
+                      Вправо →
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateCover((prev) => ({
+                          ...prev,
+                          showArrow: true,
+                          arrowDirection: 'down',
+                        }))
+                      }
+                      title="Стрілка вниз ↓ (для WhatsApp)"
+                      className={`cursor-pointer rounded-xl px-2 py-1.5 text-[11px] font-bold transition ${
+                        activeSlide.showArrow && activeSlide.arrowDirection === 'down'
+                          ? 'bg-[#006E30] text-[#F7FAFF] shadow-sm'
+                          : inactiveBtnCls
+                      }`}
+                    >
+                      Вниз ↓
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateCover((prev) => ({
+                          ...prev,
+                          showArrow: false,
+                        }))
+                      }
+                      title="Приховати стрілку на обкладинці"
+                      className={`cursor-pointer rounded-xl px-2 py-1.5 text-[11px] font-bold transition ${
+                        !activeSlide.showArrow
+                          ? 'bg-[#062159] text-[#F7FAFF] shadow-sm'
+                          : inactiveBtnCls
+                      }`}
+                    >
+                      Немає
+                    </button>
+                  </div>
                 </div>
               </div>
 

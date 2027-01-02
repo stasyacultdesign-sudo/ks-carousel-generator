@@ -1,4 +1,11 @@
-import { COLORS, getFormatSpec, resolveInnerSlideVisuals } from '../constants/brandbook';
+import {
+  COLORS,
+  GROUP72_ASSET_ID,
+  getFormatSpec,
+  isKsLogoAsset,
+  resolveInnerSlideVisuals,
+} from '../constants/brandbook';
+import { resolvePublicUrl } from '../utils/publicUrl';
 import type {
   CanvasFormatId,
   CoverPhoto,
@@ -11,6 +18,7 @@ import type {
 import {
   COVER_LAYOUT,
   INNER_LAYOUT,
+  KS_COVER_DOWN_ARROW_PATH_D,
   STICKER_BASE_FONT_SIZE,
   STICKER_FIXED_STROKE_OUTSIDE_PX,
   getProcessedPhoto,
@@ -19,12 +27,11 @@ import {
 import { drawImageCover, loadFigmaTextures } from './imagePipeline';
 import { parseRichHtmlToParagraphs, type TextRun } from '../utils/richText';
 import {
-  HEADLINE_OUTLINE_FILL,
   HEADLINE_OUTLINE_NUMBER_EXTRA_GAP_PX,
-  HEADLINE_OUTLINE_STROKE,
   HEADLINE_OUTLINE_STROKE_OUTSIDE_PX,
   computeCoverHeadlineLayout,
   fillEnclosedOutlineHoles,
+  resolveCoverHeadlineOutlineColors,
 } from '../utils/coverHeadline';
 
 /**
@@ -217,6 +224,45 @@ export async function renderSlideToEditableSvg(
 </svg>`;
 }
 
+const rawLogoSvgCache = new Map<
+  string,
+  { vx: number; vy: number; vw: number; vh: number; innerMarkup: string } | null
+>();
+
+async function loadRawLogoSvgData(
+  src: string
+): Promise<{ vx: number; vy: number; vw: number; vh: number; innerMarkup: string } | null> {
+  if (rawLogoSvgCache.has(src)) return rawLogoSvgCache.get(src) ?? null;
+  try {
+    const res = await fetch(resolvePublicUrl(src));
+    if (!res.ok) throw new Error('Logo SVG fetch failed');
+    const text = await res.text();
+    const vbMatch = text.match(/viewBox="([^"]+)"/i);
+    const bodyMatch = text.match(/<svg[^>]*>([\s\S]*?)<\/svg>/i);
+    if (!vbMatch || !bodyMatch) {
+      rawLogoSvgCache.set(src, null);
+      return null;
+    }
+    const nums = vbMatch[1].trim().split(/[\s,]+/).map(Number);
+    if (nums.length !== 4 || nums.some((n) => !Number.isFinite(n)) || nums[2] <= 0 || nums[3] <= 0) {
+      rawLogoSvgCache.set(src, null);
+      return null;
+    }
+    const data = {
+      vx: nums[0],
+      vy: nums[1],
+      vw: nums[2],
+      vh: nums[3],
+      innerMarkup: bodyMatch[1].trim(),
+    };
+    rawLogoSvgCache.set(src, data);
+    return data;
+  } catch {
+    rawLogoSvgCache.set(src, null);
+    return null;
+  }
+}
+
 async function appendPhotoGroupsSvg(
   photos: CoverPhoto[],
   theme: ResolvedTheme,
@@ -230,10 +276,13 @@ async function appendPhotoGroupsSvg(
       const totalScale = fitScale * photo.scale;
       const sx = (photo.flipX ? -totalScale : totalScale).toFixed(4);
       const sy = (photo.flipY ? -totalScale : totalScale).toFixed(4);
-      const photoDataUrl = duotone.toDataURL('image/png');
       const transform = `translate(${photo.x} ${photo.y}) rotate(${photo.rotation}) scale(${sx} ${sy}) translate(${(-duotone.width / 2).toFixed(2)} ${(-duotone.height / 2).toFixed(2)})`;
 
-      const effectiveHasCutout = photo.withCutout ?? theme.photoHasCutout;
+      const isKsLogo = isKsLogoAsset(photo);
+      const isSpecialAsset =
+        isKsLogo || photo.id === GROUP72_ASSET_ID || Array.isArray(photo.group72Colors);
+      const effectiveHasCutout =
+        photo.withCutout ?? (isSpecialAsset ? false : theme.photoHasCutout);
       const polyMarkup =
         effectiveHasCutout && polygons.length > 0
           ? polygons
@@ -246,6 +295,22 @@ async function appendPhotoGroupsSvg(
               .join('\n        ')
           : '';
 
+      if (isKsLogo) {
+        const vec = await loadRawLogoSvgData(photo.src);
+        if (vec) {
+          const vecSx = (duotone.width / vec.vw).toFixed(4);
+          const vecSy = (duotone.height / vec.vh).toFixed(4);
+          photoGroups.push(`<g id="KS_Logo_${i + 1}" transform="${transform}">
+        ${polyMarkup}
+        <g id="KS_Logo_Vector_${i + 1}" transform="scale(${vecSx} ${vecSy}) translate(${(-vec.vx).toFixed(2)} ${(-vec.vy).toFixed(2)})">
+          ${vec.innerMarkup}
+        </g>
+      </g>`);
+          continue;
+        }
+      }
+
+      const photoDataUrl = duotone.toDataURL('image/png');
       photoGroups.push(`<g id="Photo_${i + 1}" transform="${transform}">
         ${polyMarkup}
         <image id="Processed_Photo_${i + 1}" href="${photoDataUrl}" x="0" y="0" width="${duotone.width}" height="${duotone.height}" />
@@ -300,11 +365,22 @@ async function buildCoverSvgLayers(
   appendStickerGroupsSvg(slide.stickers, layers);
 
   if (slide.showArrow) {
-    // Exact Figma 87:19655: Reggae One "->" 220px, -14% tracking (-30.8px)
-    const arrowLsPx = (COVER_LAYOUT.arrowFontSize * COVER_LAYOUT.arrowLetterSpacingEm).toFixed(1);
-    layers.push(
-      `<text id="KS_Arrow" x="${spec.arrowX}" y="${spec.arrowY + 255}" font-family="Reggae One" font-weight="400" font-size="${COVER_LAYOUT.arrowFontSize}" letter-spacing="${arrowLsPx}" fill="${theme.coverArrowColor}">-&gt;</text>`
-    );
+    if (slide.arrowDirection === 'down') {
+      // Exact Figma Group 90.svg down arrow (WhatsApp)
+      const dx = spec.arrowX - 774;
+      const dy = spec.arrowY - 974;
+      const transformAttr =
+        dx !== 0 || dy !== 0 ? ` transform="translate(${dx} ${dy})"` : '';
+      layers.push(
+        `<path id="KS_Arrow_Down" d="${KS_COVER_DOWN_ARROW_PATH_D}" fill="${theme.coverArrowColor}"${transformAttr} />`
+      );
+    } else {
+      // Exact Figma 87:19655: Reggae One "->" 220px, -14% tracking (-30.8px)
+      const arrowLsPx = (COVER_LAYOUT.arrowFontSize * COVER_LAYOUT.arrowLetterSpacingEm).toFixed(1);
+      layers.push(
+        `<text id="KS_Arrow" x="${spec.arrowX}" y="${spec.arrowY + 255}" font-family="Reggae One" font-weight="400" font-size="${COVER_LAYOUT.arrowFontSize}" letter-spacing="${arrowLsPx}" fill="${theme.coverArrowColor}">-&gt;</text>`
+      );
+    }
   }
 
   const mctx = document.createElement('canvas').getContext('2d')!;
@@ -339,11 +415,16 @@ async function buildCoverSvgLayers(
   const headlineLsPx = headlineSize * COVER_LAYOUT.headlineLetterSpacingEm;
   const headlineStep = headlineLayout.headlineStep;
   const headlineX = headlineLayout.effectiveOutline ? spec.safeRight - 8 : spec.safeRight;
+  const outlineColors = resolveCoverHeadlineOutlineColors(
+    theme.rubric,
+    theme.coverTitleColor,
+    slide.headlineOutlineColor
+  );
   const headlineFill = headlineLayout.effectiveOutline
-    ? HEADLINE_OUTLINE_FILL
+    ? outlineColors.fill
     : theme.coverTitleColor;
   const headlineStrokeAttrs = headlineLayout.effectiveOutline
-    ? ` stroke="${HEADLINE_OUTLINE_STROKE}" stroke-width="${HEADLINE_OUTLINE_STROKE_OUTSIDE_PX * 2}" stroke-linejoin="miter" stroke-miterlimit="3" paint-order="stroke fill"`
+    ? ` stroke="${outlineColors.stroke}" stroke-width="${HEADLINE_OUTLINE_STROKE_OUTSIDE_PX * 2}" stroke-linejoin="miter" stroke-miterlimit="3" paint-order="stroke fill"`
     : '';
   const starSize = Math.round(headlineSize * 1.06);
 
@@ -385,7 +466,7 @@ async function buildCoverSvgLayers(
               `${COVER_LAYOUT.headlineLetterSpacingEm}em`;
           }
         }
-        sctx.strokeStyle = HEADLINE_OUTLINE_STROKE;
+        sctx.strokeStyle = outlineColors.stroke;
         sctx.lineWidth = HEADLINE_OUTLINE_STROKE_OUTSIDE_PX * 2;
         sctx.lineJoin = 'miter';
         sctx.miterLimit = 3;
@@ -398,13 +479,13 @@ async function buildCoverSvgLayers(
       }
       lineY += headlineStep;
     }
-    const holePathD = fillEnclosedOutlineHoles(strokeBuf, HEADLINE_OUTLINE_STROKE, {
+    const holePathD = fillEnclosedOutlineHoles(strokeBuf, outlineColors.stroke, {
       offsetX: -pad,
       offsetY: Math.round(y - pad),
     });
     if (holePathD) {
       textEls.push(
-        `<path id="Headline_Outline_Hole_Fills" d="${holePathD}" fill="${HEADLINE_OUTLINE_STROKE}" />`
+        `<path id="Headline_Outline_Hole_Fills" d="${holePathD}" fill="${outlineColors.stroke}" />`
       );
     }
   }

@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Award,
   Bold,
   ChevronLeft,
   ChevronRight,
@@ -24,12 +25,14 @@ import {
 } from 'lucide-react';
 import {
   COLORS,
+  KS_LOGO_VARIANTS,
   STICKER_SYMBOLS,
   createId,
   getFormatSpec,
   isLightHex,
   resolveInnerSlideVisuals,
   type ColorHarmonyPreset,
+  type KsLogoVariant,
 } from '../constants/brandbook';
 import {
   COVER_LAYOUT,
@@ -53,11 +56,10 @@ import type {
 import { EditableText } from './EditableText';
 import { ColorGuideWidget } from './ColorGuideWidget';
 import {
-  HEADLINE_OUTLINE_FILL,
   HEADLINE_OUTLINE_NUMBER_EXTRA_GAP_PX,
-  HEADLINE_OUTLINE_STROKE,
   HEADLINE_OUTLINE_STROKE_OUTSIDE_PX,
   computeCoverHeadlineLayout,
+  resolveCoverHeadlineOutlineColors,
 } from '../utils/coverHeadline';
 import { resolvePublicUrl } from '../utils/publicUrl';
 
@@ -269,6 +271,7 @@ interface CanvasWorkspaceProps {
     markEdited?: boolean
   ) => void;
   onOpenAssetPicker: (mode: 'add' | 'replace', replaceUid?: string) => void;
+  onQuickAddLogo: (variant: KsLogoVariant) => void;
   onOpenTextImport: () => void;
   onSelectSlide: (index: number) => void;
   onPrevSlide: () => void;
@@ -301,6 +304,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
   onUpdateCover,
   onUpdateInner,
   onOpenAssetPicker,
+  onQuickAddLogo,
   onOpenTextImport,
   onSelectSlide,
   onPrevSlide,
@@ -319,6 +323,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const innerFlowRef = useRef<HTMLDivElement>(null);
   const symbolPopoverRef = useRef<HTMLDivElement>(null);
+  const logoPopoverRef = useRef<HTMLDivElement>(null);
   const prevSlideIndexRef = useRef(slideIndex);
   const wheelAccRef = useRef(0);
   const wheelResetTimerRef = useRef<number | null>(null);
@@ -364,6 +369,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     Array<{ kind: 'photo' | 'sticker'; id: string }>
   >([]);
   const [symbolPopoverOpen, setSymbolPopoverOpen] = useState(false);
+  const [logoPopoverOpen, setLogoPopoverOpen] = useState(false);
   const [quickSymbolText, setQuickSymbolText] = useState('');
   const [isEditingHeadline, setIsEditingHeadline] = useState(false);
   const [editingBlockHeadingId, setEditingBlockHeadingId] = useState<string | null>(null);
@@ -412,15 +418,28 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     setIsEditingHeadline(false);
     setEditingBlockHeadingId(null);
     setSymbolPopoverOpen(false);
+    setLogoPopoverOpen(false);
   }, [slide.id]);
 
-  // Auto-close Quick Symbol popover when clicking or focusing anywhere outside it (capture phase)
+  // Auto-close Quick Symbol / Logo popovers when clicking or focusing outside (capture phase)
   useEffect(() => {
-    if (!symbolPopoverOpen) return;
+    if (!symbolPopoverOpen && !logoPopoverOpen) return;
     const closeIfOutside = (target: EventTarget | null) => {
-      if (!symbolPopoverRef.current) return;
-      if (target instanceof Node && !symbolPopoverRef.current.contains(target)) {
+      if (
+        symbolPopoverOpen &&
+        symbolPopoverRef.current &&
+        target instanceof Node &&
+        !symbolPopoverRef.current.contains(target)
+      ) {
         setSymbolPopoverOpen(false);
+      }
+      if (
+        logoPopoverOpen &&
+        logoPopoverRef.current &&
+        target instanceof Node &&
+        !logoPopoverRef.current.contains(target)
+      ) {
+        setLogoPopoverOpen(false);
       }
     };
     const onPointerDown = (e: PointerEvent) => closeIfOutside(e.target);
@@ -431,7 +450,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       document.removeEventListener('pointerdown', onPointerDown, true);
       document.removeEventListener('focusin', onFocusIn, true);
     };
-  }, [symbolPopoverOpen]);
+  }, [symbolPopoverOpen, logoPopoverOpen]);
 
   // Precompute exact Cover Headline layout (outline, ПіДСУМКИ/І casing, '*' stars, +15px Й nudge)
   const coverHeadlineLayout = useMemo(() => {
@@ -451,7 +470,14 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     });
   }, [slide, spec.safeWidth, spec.safeRight, theme.rubric, fontsLoadedTick]);
 
-  // Smooth directional slide transition in Real Phone Size mode (no canvas unmount/flicker)
+  const coverHeadlineOutlineColors = useMemo(() => {
+    if (slide.type !== 'cover') return null;
+    return resolveCoverHeadlineOutlineColors(
+      theme.rubric,
+      theme.coverTitleColor,
+      slide.headlineOutlineColor
+    );
+  }, [slide, theme.rubric, theme.coverTitleColor]);
   useEffect(() => {
     const prevIdx = prevSlideIndexRef.current;
     prevSlideIndexRef.current = slideIndex;
@@ -826,6 +852,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         onSelectPhoto(null);
         onSelectSticker(null);
         setSymbolPopoverOpen(false);
+        setLogoPopoverOpen(false);
         return;
       }
       if (e.key === 'Delete' || e.key === 'Backspace') {
@@ -2462,7 +2489,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
             {/* COVER OVERLAYS */}
             {slide.type === 'cover' && (
               <>
-                {/* Clickable hitbox over the Cover "->" arrow to jump to next slide */}
+                {/* Clickable hitbox over the Cover "->" or "↓" arrow to jump to next slide */}
                 {slide.showArrow && (
                   <button
                     type="button"
@@ -2476,12 +2503,21 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
                     title="Перейти до наступного слайду"
                     aria-label="Перейти до наступного слайду"
                     className="absolute z-[30] cursor-pointer rounded-2xl bg-transparent transition hover:bg-white/10 focus:outline-none"
-                    style={{
-                      left: spec.arrowX - 10,
-                      top: spec.arrowY + 75,
-                      width: 245,
-                      height: 215,
-                    }}
+                    style={
+                      slide.arrowDirection === 'down'
+                        ? {
+                            left: spec.arrowX + 97,
+                            top: spec.arrowY + 55,
+                            width: 124,
+                            height: 170,
+                          }
+                        : {
+                            left: spec.arrowX - 10,
+                            top: spec.arrowY + 75,
+                            width: 245,
+                            height: 215,
+                          }
+                    }
                   />
                 )}
 
@@ -2552,12 +2588,14 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
                           fontSize: `${Math.max(COVER_LAYOUT.headlineMinSize, Math.min(COVER_LAYOUT.headlineMaxSize, slide.headlineSize))}px`,
                           lineHeight: COVER_LAYOUT.headlineLineHeight,
                           letterSpacing: `${COVER_LAYOUT.headlineLetterSpacingEm}em`,
-                          color: coverHeadlineLayout?.effectiveOutline
-                            ? HEADLINE_OUTLINE_FILL
-                            : theme.coverTitleColor,
-                          WebkitTextStroke: coverHeadlineLayout?.effectiveOutline
-                            ? `${HEADLINE_OUTLINE_STROKE_OUTSIDE_PX * 2}px ${HEADLINE_OUTLINE_STROKE}`
-                            : undefined,
+                          color:
+                            coverHeadlineLayout?.effectiveOutline && coverHeadlineOutlineColors
+                              ? coverHeadlineOutlineColors.fill
+                              : theme.coverTitleColor,
+                          WebkitTextStroke:
+                            coverHeadlineLayout?.effectiveOutline && coverHeadlineOutlineColors
+                              ? `${HEADLINE_OUTLINE_STROKE_OUTSIDE_PX * 2}px ${coverHeadlineOutlineColors.stroke}`
+                              : undefined,
                           paintOrder: coverHeadlineLayout?.effectiveOutline
                             ? 'stroke fill'
                             : undefined,
@@ -3077,11 +3115,93 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
           </button>
         )}
 
+        {/* Quick-add KS Logo (all 5 official brandbook variants) button + popover */}
+        <div ref={logoPopoverRef} className="relative">
+          <button
+            type="button"
+            onClick={() => {
+              setSymbolPopoverOpen(false);
+              setLogoPopoverOpen((v) => !v);
+            }}
+            title="Додати один із 5 офіційних варіантів логотипа КС НаУКМА"
+            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-2 text-xs font-bold transition hover:scale-[1.02] sm:px-4 ${
+              logoPopoverOpen
+                ? 'bg-[#0075B2] text-[#F7FAFF] shadow-md'
+                : `${surfaceBtnCls} hover:bg-[#0075B2] hover:text-[#F7FAFF] hover:shadow-md`
+            }`}
+          >
+            <Award className="h-4 w-4" />
+            <span className="hidden sm:inline">+ Лого</span>
+            <span className="sm:hidden">Лого</span>
+          </button>
+
+          {logoPopoverOpen && (
+            <div
+              className={`fixed bottom-16 left-1/2 z-50 w-[min(92vw,21rem)] -translate-x-1/2 space-y-2.5 rounded-2xl p-3.5 shadow-2xl sm:absolute sm:bottom-12 sm:w-80 ${
+                isLight
+                  ? 'bg-[#FFFFFF] text-[#03122E] ring-1 ring-[#062159]/10'
+                  : isTrian
+                  ? 'bg-[#0C3F3B] text-[#EFFDFB] ring-1 ring-[#8DE97B]/35'
+                  : 'bg-[#071A40] text-[#F7FAFF] ring-1 ring-[#0D52BF]/35'
+              }`}
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider opacity-80">
+                  Логотип КС · 5 варіантів
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setLogoPopoverOpen(false)}
+                  className="cursor-pointer rounded-full p-1 opacity-70 transition hover:opacity-100"
+                  aria-label="Закрити"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-5 gap-1.5">
+                {KS_LOGO_VARIANTS.map((variant) => (
+                  <button
+                    key={variant.id}
+                    type="button"
+                    onClick={() => {
+                      onQuickAddLogo(variant);
+                      setLogoPopoverOpen(false);
+                    }}
+                    title={variant.title}
+                    aria-label={`Додати ${variant.title}`}
+                    className="group flex cursor-pointer flex-col items-center gap-1 rounded-xl p-1 transition hover:scale-105 hover:ring-2 hover:ring-[#F5B012]"
+                  >
+                    <span
+                      className={`flex h-11 w-full items-center justify-center rounded-lg p-1.5 shadow-sm ring-1 ring-black/10 ${
+                        variant.previewBg === 'dark' ? 'bg-[#03122E]' : 'bg-[#F2F5FF]'
+                      }`}
+                    >
+                      <img
+                        src={resolvePublicUrl(variant.src)}
+                        alt={variant.shortLabel}
+                        className="max-h-full max-w-full object-contain"
+                        draggable={false}
+                      />
+                    </span>
+                    <span className="w-full truncate text-center text-[9px] font-bold opacity-85 group-hover:opacity-100">
+                      {variant.shortLabel}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
         {/* Quick-add Accent-Font Symbol (Reggae One) button + popover */}
         <div ref={symbolPopoverRef} className="relative">
           <button
             type="button"
-            onClick={() => setSymbolPopoverOpen((v) => !v)}
+            onClick={() => {
+              setLogoPopoverOpen(false);
+              setSymbolPopoverOpen((v) => !v);
+            }}
             title="Додати символ акцентним шрифтом Reggae One на цей слайд"
             className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-2 text-xs font-bold transition hover:scale-[1.02] sm:px-4 ${
               symbolPopoverOpen

@@ -2,7 +2,11 @@ import {
   COLORS,
   GROUP72_ASSET_ID,
   GROUP72_DEFAULT_COLORS,
+  KS_LOGO_CUTOUT_POLYGON,
+  KS_LOGO_CUTOUT_VIEWBOX,
+  findKsLogoVariant,
   getFormatSpec,
+  isKsLogoAsset,
   resolveInnerSlideVisuals,
 } from '../constants/brandbook';
 import type {
@@ -27,12 +31,11 @@ import {
 } from './imagePipeline';
 import { parseRichHtmlToParagraphs, type TextRun } from '../utils/richText';
 import {
-  HEADLINE_OUTLINE_FILL,
   HEADLINE_OUTLINE_NUMBER_EXTRA_GAP_PX,
-  HEADLINE_OUTLINE_STROKE,
   HEADLINE_OUTLINE_STROKE_OUTSIDE_PX,
   computeCoverHeadlineLayout,
   fillEnclosedOutlineHoles,
+  resolveCoverHeadlineOutlineColors,
 } from '../utils/coverHeadline';
 
 export const PHOTO_BASE_BOX = 840;
@@ -117,6 +120,83 @@ export async function getProcessedPhoto(
   fitScale: number;
   textures: FigmaTextures;
 }> {
+  const isKsLogo = isKsLogoAsset(photo);
+  if (isKsLogo) {
+    const textures = await loadFigmaTextures();
+    const variant = findKsLogoVariant(photo);
+    const isCutoutLogo = Boolean(variant?.hasBuiltinCutout);
+    const logoKey = `kslogo|${photo.src}|t:${textures.paperCutout ? 1 : 0}`;
+    let logoCanvas = duotoneCanvasCache.get(logoKey);
+
+    if (!logoCanvas) {
+      if (isCutoutLogo) {
+        // Exact Frame 49 fidelity: #F7FAFF paper cutout polygon + 0.4 luminosity paper texture + crisp color logo
+        const vb = KS_LOGO_CUTOUT_VIEWBOX;
+        const maxDim = 1024;
+        const renderScale = maxDim / Math.max(vb.w, vb.h);
+        const cw = Math.round(vb.w * renderScale);
+        const ch = Math.round(vb.h * renderScale);
+        logoCanvas = document.createElement('canvas');
+        logoCanvas.width = cw;
+        logoCanvas.height = ch;
+        const lctx = logoCanvas.getContext('2d')!;
+
+        const scaledPoly: Point[] = KS_LOGO_CUTOUT_POLYGON.map((pt) => ({
+          x: (pt.x - vb.x) * renderScale,
+          y: (pt.y - vb.y) * renderScale,
+        }));
+        drawTexturedPolygonList(lctx, [scaledPoly], textures.paperCutout, cw, ch);
+
+        const lightLogoImg = await loadImage('./assets/logos/ks-logo-light.svg');
+        // ks-logo-light.svg uses viewBox="148 159 386 322" inside the Frame 49 coordinate space
+        lctx.drawImage(
+          lightLogoImg,
+          (148 - vb.x) * renderScale,
+          (159 - vb.y) * renderScale,
+          386 * renderScale,
+          322 * renderScale
+        );
+      } else {
+        const img = await loadImage(photo.src);
+        const natW = img.naturalWidth || 386;
+        const natH = img.naturalHeight || 322;
+        const maxDim = 1024;
+        const renderScale = maxDim / Math.max(natW, natH);
+        const cw = Math.max(1, Math.round(natW * renderScale));
+        const ch = Math.max(1, Math.round(natH * renderScale));
+        logoCanvas = document.createElement('canvas');
+        logoCanvas.width = cw;
+        logoCanvas.height = ch;
+        logoCanvas.getContext('2d')!.drawImage(img, 0, 0, cw, ch);
+      }
+      duotoneCanvasCache.set(logoKey, logoCanvas);
+    }
+
+    const fitScale = PHOTO_BASE_BOX / Math.max(logoCanvas.width, logoCanvas.height);
+    const effectiveScale = Math.max(0.15, fitScale * photo.scale);
+    // Built-in Frame 49 cutout logo already contains its Figma paper cutout; other 4 default to borderless unless toggled
+    const effectiveHasCutout = isCutoutLogo ? false : Boolean(photo.withCutout);
+    let polygons: Point[][] = [];
+    if (effectiveHasCutout) {
+      const dilationLocal = Math.max(12, Math.min(95, 26 / effectiveScale));
+      const epsilonLocal = Math.max(10, Math.min(80, 22 / effectiveScale));
+      const polyKey = `kslogo|${photo.src}|s:${Math.round(effectiveScale * 20)}|seed:${photo.cutoutSeed}`;
+      const cachedPolys = photoPolygonCache.get(polyKey);
+      if (cachedPolys) {
+        polygons = cachedPolys;
+      } else {
+        polygons = extractJaggedCutoutPolygons(logoCanvas, {
+          dilationPx: dilationLocal,
+          baseEpsilonPx: epsilonLocal,
+          seed: photo.cutoutSeed,
+        });
+        photoPolygonCache.set(polyKey, polygons);
+      }
+    }
+
+    return { duotone: logoCanvas, polygons, fitScale, textures };
+  }
+
   const isGroup72 =
     photo.id === GROUP72_ASSET_ID || Array.isArray(photo.group72Colors);
 
@@ -260,15 +340,30 @@ function drawTexturedBackground(
   }
 }
 
-/** Draw the exact Figma KS cover arrow: Reggae One "->" 220px, -14% tracking (87:19655) */
+/** Exact Figma vector path for the KS cover down-arrow (WhatsApp, Group 90.svg, 1080×1350 reference) */
+export const KS_COVER_DOWN_ARROW_PATH_D =
+  'M916.567 1039.18L948.087 1039.18L933.367 1105.42L932.247 1105.42L916.567 1039.18ZM881.047 1105.46L882.167 1104.18L932.567 1152.02L983.127 1104.18L984.247 1105.46L932.727 1187.7L881.047 1105.46Z';
+
+/** Draw the exact Figma KS cover arrow: right "->" (Instagram, 87:19655) OR down "↓" (WhatsApp, Group 90.svg) */
 export function drawKsCoverArrow(
   ctx: CanvasRenderingContext2D,
   color: string,
   arrowX: number,
-  arrowY: number
+  arrowY: number,
+  direction: 'right' | 'down' = 'right'
 ): void {
   ctx.save();
   ctx.fillStyle = color;
+  if (direction === 'down') {
+    const dx = arrowX - 774;
+    const dy = arrowY - 974;
+    if (dx !== 0 || dy !== 0) {
+      ctx.translate(dx, dy);
+    }
+    ctx.fill(new Path2D(KS_COVER_DOWN_ARROW_PATH_D));
+    ctx.restore();
+    return;
+  }
   ctx.font = `400 ${COVER_LAYOUT.arrowFontSize}px "Reggae One Local", "Reggae One", cursive, sans-serif`;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
@@ -751,7 +846,12 @@ async function renderPhotosOnCanvas(
       );
       ctx.translate(-duotone.width / 2, -duotone.height / 2);
 
-      const effectiveHasCutout = photo.withCutout ?? theme.photoHasCutout;
+      const isSpecialAsset =
+        isKsLogoAsset(photo) ||
+        photo.id === GROUP72_ASSET_ID ||
+        Array.isArray(photo.group72Colors);
+      const effectiveHasCutout =
+        photo.withCutout ?? (isSpecialAsset ? false : theme.photoHasCutout);
       if (effectiveHasCutout && polygons.length > 0) {
         drawTexturedPolygonList(
           ctx,
@@ -829,7 +929,13 @@ async function renderCoverSlide(
   drawStickersOnCanvas(ctx, slide.stickers, textures);
 
   if (slide.showArrow) {
-    drawKsCoverArrow(ctx, theme.coverArrowColor, spec.arrowX, spec.arrowY);
+    drawKsCoverArrow(
+      ctx,
+      theme.coverArrowColor,
+      spec.arrowX,
+      spec.arrowY,
+      slide.arrowDirection ?? 'right'
+    );
   }
 
   if (includeText || includeCoverHeadline) {
@@ -870,6 +976,11 @@ async function renderCoverSlide(
       const rightAnchor = headlineLayout.effectiveOutline
         ? spec.safeRight - 8
         : spec.safeRight;
+      const outlineColors = resolveCoverHeadlineOutlineColors(
+        theme.rubric,
+        theme.coverTitleColor,
+        slide.headlineOutlineColor
+      );
 
       const drawHeadlineRuns = (
         targetCtx: CanvasRenderingContext2D,
@@ -906,14 +1017,14 @@ async function renderCoverSlide(
               : lineY;
 
             if (mode === 'stroke') {
-              targetCtx.strokeStyle = HEADLINE_OUTLINE_STROKE;
+              targetCtx.strokeStyle = outlineColors.stroke;
               targetCtx.lineWidth = HEADLINE_OUTLINE_STROKE_OUTSIDE_PX * 2;
               targetCtx.lineJoin = 'miter';
               targetCtx.miterLimit = 3;
               targetCtx.strokeText(run.text, cursorX, drawY);
             } else {
               targetCtx.fillStyle = headlineLayout.effectiveOutline
-                ? HEADLINE_OUTLINE_FILL
+                ? outlineColors.fill
                 : theme.coverTitleColor;
               targetCtx.fillText(run.text, cursorX, drawY);
             }
@@ -936,7 +1047,7 @@ async function renderCoverSlide(
         strokeBuf.height = bufH;
         const sctx = strokeBuf.getContext('2d')!;
         drawHeadlineRuns(sctx, 'stroke', pad, pad - headlineStartY);
-        fillEnclosedOutlineHoles(strokeBuf, HEADLINE_OUTLINE_STROKE);
+        fillEnclosedOutlineHoles(strokeBuf, outlineColors.stroke);
         ctx.drawImage(strokeBuf, -pad, headlineStartY - pad);
       }
       drawHeadlineRuns(ctx, 'fill', 0, 0);
